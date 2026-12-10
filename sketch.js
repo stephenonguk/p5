@@ -54,8 +54,14 @@ const COIN_RIM = 0.8;      // inner rim radius, fraction of the face
 const COIN_RIM_LINE = 6;
 const COIN_THICK = 0.13;  // edge thickness, fraction of radius
 const COIN_DEPTH = 40;    // comic extrusion, same direction as the type
-const SPAWN_EVERY = 0.42; // seconds between coins while blown up
-const FIRST_WAVE = 4;     // coins already falling the moment it blows up
+// Throw: a keyed rise, not physics. ~0.2s covers most of the height, then it
+// eases out hard into the top of the arc (ease out ~90) and gravity takes it down.
+const RISE_TIME = 0.62;   // seconds to the top of the arc
+const RISE_EASE = 5;      // 1 - (1 - u)^5: about 83% of the height by 0.2s
+const GRAVITY = 3200;     // comp px / s^2 on the way down
+const BURST = 9;          // coins chucked up the moment you hover
+const BURST_SPREAD = 0.22; // seconds the opening burst is spread over
+const SPAWN_EVERY = 0.3;  // seconds between throws after the burst
 const MAX_COINS = 24;
 
 const params = new URLSearchParams(location.search);
@@ -239,57 +245,76 @@ function drawLine(L, pRaw) {
 
 // ---------- coins ----------
 
-function spawnCoin(y) {
+function spawnCoin(wait) {
+  // Thrown up from below the bottom edge: fast up, eased arc, then falls.
   const z = random(0.62, 1.1);
+  const R = COIN_R * z;
+  const vh = VIEW.b - VIEW.t;
+  const x0 = random(VIEW.l, VIEW.r);
+  const y0 = VIEW.b + R + 40;
+  const mid = (VIEW.l + VIEW.r) / 2;
+  const a0 = random(TWO_PI);
   return {
-    x: random(VIEW.l - 40, VIEW.r + 40),
-    y: y !== undefined ? y : VIEW.t - COIN_R * z - 80,
+    x: x0,
+    y: y0,
+    x0,
+    y0,
     z,
-    vy: random(680, 920) * z,
-    vx: random(-30, 30),
-    a: random(TWO_PI),
-    spin: random([-1, 1]) * random(2.2, 4.8),
+    apex: VIEW.t + random(0.04, 0.5) * vh,
+    dx: (mid - x0) * random(0.1, 0.35) + random(-180, 180),
+    drift: random(-60, 60),
+    rise: RISE_TIME * random(0.9, 1.12),
+    age: -(wait || 0),
+    a0,
+    a: a0,
+    spinThrow: random([-1, 1]) * random(4, 9), // radians whipped on during the throw
+    spin: random([-1, 1]) * random(2.5, 5),
     roll: random(-0.45, 0.45),
-    rollSpeed: random(-0.4, 0.4),
+    rollSpeed: random([-1, 1]) * random(0.5, 1.4),
     front: random() < 0.45,
   };
 }
 
 function stepCoins(dt) {
   // Coins only exist while hovering. Moving away cuts them, with no fall-out.
-  const raining = hovered;
-  if (!raining) {
+  const throwing = hovered;
+  if (!throwing) {
     coins = [];
   }
-  if (raining && !wasRaining) {
-    // First wave: staggered just above the frame so the screen fills fast.
-    for (let i = 0; i < FIRST_WAVE; i++) {
-      const c = spawnCoin();
-      c.y = VIEW.t - COIN_R * c.z - i * 380 - random(0, 140);
-      c.x = VIEW.l - 40 + ((i + random(0.15, 0.85)) / FIRST_WAVE) * (VIEW.r - VIEW.l + 80);
-      coins.push(c);
+  // Wider windows get more coins, so the density matches the comp.
+  const widthRatio = Math.max((VIEW.r - VIEW.l) / W, 1);
+  if (throwing && !wasRaining) {
+    // Opening burst: a handful chucked up together.
+    const n = Math.round(BURST * widthRatio);
+    for (let i = 0; i < n; i++) {
+      coins.push(spawnCoin(random(0, BURST_SPREAD)));
     }
-    spawnClock = SPAWN_EVERY * 2;
+    spawnClock = 0.5;
   }
-  wasRaining = raining;
-  if (raining) {
-    // Wider windows get more coins, so the density matches the comp.
-    const widthRatio = Math.max((VIEW.r - VIEW.l) / W, 1);
+  wasRaining = throwing;
+  if (throwing) {
     spawnClock -= dt;
     while (spawnClock <= 0 && coins.length < MAX_COINS * widthRatio) {
       coins.push(spawnCoin());
-      spawnClock += (SPAWN_EVERY / widthRatio) * random(0.6, 1.4);
+      spawnClock += (SPAWN_EVERY / widthRatio) * random(0.5, 1.5);
     }
   } else {
     spawnClock = 0;
   }
   coins.forEach((c) => {
-    c.y += c.vy * dt;
-    c.x += c.vx * dt;
-    c.a += c.spin * dt;
+    c.age += dt;
+    if (c.age <= 0) {
+      return;
+    }
+    const u = Math.min(c.age / c.rise, 1);
+    const e = 1 - Math.pow(1 - u, RISE_EASE);
+    const fall = Math.max(c.age - c.rise, 0);
+    c.y = c.age < c.rise ? lerp(c.y0, c.apex, e) : c.apex + 0.5 * GRAVITY * fall * fall;
+    c.x = c.x0 + c.dx * e + c.drift * c.age;
+    c.a = c.a0 + c.spinThrow * e + c.spin * c.age;
     c.roll += c.rollSpeed * dt;
   });
-  coins = coins.filter((c) => c.y < VIEW.b + COIN_R * c.z * 2 + 120);
+  coins = coins.filter((c) => c.age < c.rise || c.y < VIEW.b + COIN_R * c.z * 2 + 120);
 }
 
 function simulateCoins(seconds) {
