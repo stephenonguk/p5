@@ -15,7 +15,30 @@ const INK = '#000';
 const SHADE = '#AFBA00';     // flat shadow tone
 const HIGHLIGHT = '#FFFFFF'; // flat highlight tone
 const BG_REST = '#E4F222';   // solar yellow behind "Bills Bills Bills"
-const BG_COMIC = '#F2F5F9';  // cuts to this with the comic "Paid" screen
+const BG_COMIC = '#B196F8';  // the brick wall the comic "Paid" bursts through
+const HOLE = '#693BE0';      // the dark beyond the hole
+
+// The broken hole, traced from Stephen's frame (its own px). Mapped into the
+// comp around the type, and bursting open with it.
+const WALL = {
+  centre: [670, 450],   // frame px that lands on...
+  at: [600, 960],       // ...this comp point
+  scale: 1.95,          // frame px -> comp px (big enough that the type sits inside)
+  depth: 85,            // wall thickness, comp px, along the type's extrusion direction
+  burstFrom: 0.55,      // hole starts at 55% size the moment the type cuts in
+  hole: [[514, 82], [672, 70], [672, 128], [808, 128], [810, 210], [925, 212], [914, 306],
+    [1020, 307], [1007, 390], [944, 392], [926, 500], [1005, 500], [979, 585], [822, 586],
+    [810, 633], [900, 635], [888, 716], [942, 717], [912, 823], [673, 823], [692, 748],
+    [548, 748], [522, 824], [355, 813], [376, 718], [415, 717], [415, 648], [328, 648],
+    [318, 563], [474, 562], [465, 484], [354, 484], [331, 378], [438, 377], [428, 285],
+    [390, 285], [376, 152], [522, 139]],
+  // Mortar lines and cracks running on past the hole.
+  cracks: [[[465, 84], [514, 82]], [[675, 30], [672, 70]], [[925, 212], [1017, 211]],
+    [[1020, 307], [1030, 283]], [[1007, 392], [1040, 392]], [[1005, 500], [1040, 501]],
+    [[900, 635], [945, 635]], [[942, 717], [1010, 717]], [[522, 824], [508, 870]],
+    [[301, 648], [328, 648]], [[323, 484], [354, 484]], [[237, 378], [331, 378]],
+    [[342, 285], [390, 285]], [[372, 130], [376, 152]]],
+};
 const FONT = 'InterV';
 
 // One screen direction for every extrusion, so type and coins share a light.
@@ -242,6 +265,9 @@ function draw() {
   ctx.save();
   ctx.translate(VIEW.ox, VIEW.oy);
   ctx.scale(VIEW.s, VIEW.s);
+  if (comic) {
+    drawWall(Math.max(...lineState.map((s) => s.p)));
+  }
   coins.filter((c) => !c.front).forEach(drawCoin);
   if (fontReady) {
     LINES.forEach((L, i) => drawLine(L, lineState[i].p, i, dt));
@@ -272,6 +298,45 @@ function warmUp() {
   ctx.restore();
   coins = [];
   ({ hovered, wasRaining, spawnClock } = saved);
+}
+
+// ---------- wall ----------
+
+// The hole in the wall. Its inner faces show where the back of the hole, pushed
+// along the extrusion direction, doesn't cover the front: black, like the type's sides.
+function drawWall(p) {
+  const sc = WALL.scale * lerp(WALL.burstFrom, 1, Math.min(p, 1.15));
+  const path = (pts, dx = 0, dy = 0) => {
+    const g = new Path2D();
+    pts.forEach(([x, y], n) => (n ? g.lineTo(x + dx, y + dy) : g.moveTo(x + dx, y + dy)));
+    g.closePath();
+    return g;
+  };
+  ctx.save();
+  ctx.translate(WALL.at[0], WALL.at[1]);
+  ctx.scale(sc, sc);
+  ctx.translate(-WALL.centre[0], -WALL.centre[1]);
+  const front = path(WALL.hole);
+  const d = WALL.depth / sc;
+  ctx.save();
+  ctx.clip(front);
+  ctx.fillStyle = INK;
+  ctx.fill(front);
+  ctx.fillStyle = HOLE;
+  ctx.fill(path(WALL.hole, EX.x * d, EX.y * d));
+  ctx.restore();
+  ctx.strokeStyle = INK;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = STROKE / sc;
+  ctx.stroke(front);
+  WALL.cracks.forEach(([a, b]) => {
+    ctx.beginPath();
+    ctx.moveTo(a[0], a[1]);
+    ctx.lineTo(b[0], b[1]);
+    ctx.stroke();
+  });
+  ctx.restore();
 }
 
 // ---------- critter ----------
