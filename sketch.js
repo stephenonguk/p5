@@ -14,10 +14,8 @@ const YELLOW = '#E4F222';
 const INK = '#000';
 const SHADE = '#AFBA00';     // flat shadow tone
 const HIGHLIGHT = '#FFFFFF'; // flat highlight tone
-const DARK = '#6B7300';      // type walls sit one tone below the coin's scale
-// Type walls are one step darker than a surface facing the same way, so the
-// face always reads as the front.
-const WALL_TONE = { [HIGHLIGHT]: YELLOW, [YELLOW]: SHADE, [SHADE]: DARK };
+const BG_REST = '#E4F222';   // solar yellow behind "Bills Bills Bills"
+const BG_COMIC = '#F2F5F9';  // cuts to this with the comic "Paid" screen
 const FONT = 'InterV';
 
 // One screen direction for every extrusion, so type and coins share a light.
@@ -50,8 +48,15 @@ const WEIGHT_BLOWN = 820;
 // extrusion wall knows which way it faces and can be lit.
 const BLOWN_FONT_FILE = 'fonts/Inter-ExtraBold.ttf';
 const TYPE_HIGHLIGHT = 9;   // width of the flat white highlight on lit edges
-const CORNER_ANGLE = 0.6;   // radians: sharper outline turns get a corner line
-const TYPE_LIT_WALLS = false; // false: solid black sides for contrast; true: toon-lit sides
+
+// Each letter of "Paid" turns towards the cursor on its own spring, so the
+// letters follow slightly out of step.
+const TILT_RANGE = 650;     // comp px of cursor offset for a full turn
+const TILT_LEAN = 0.12;     // max lean, radians (about the line tilts we have)
+const TILT_TURN = 0.6;      // how far the extrusion swings away from the cursor
+const TILT_STIFF = 70;      // first letter's spring; later letters are softer
+const TILT_STAGGER = 0.2;   // each letter's spring is this much softer than the last
+const TILT_DAMPING = 0.75;
 const TRACK_BLOWN = -0.03; // 'Paid' tracking, -3% of the font size
 
 // One stroke for everything: the type outline and both coin rings are this wide.
@@ -108,6 +113,9 @@ let touchMode = false;
 let coins = [];
 let spawnClock = 0;
 let wasRaining = false;
+let mouseSeen = false;
+let cursor = null; // comp coords, or null when there's no mouse
+const letterState = LINES.map(() => [0, 1, 2, 3, 4, 5].map(() => ({ tx: 0, ty: 0, vx: 0, vy: 0 })));
 // Visible window in comp coordinates (set by fitCanvas).
 const VIEW = { s: 1, ox: 0, oy: 0, l: 0, r: W, t: 0, b: H };
 const lineState = LINES.map(() => ({ p: 0, v: 0 }));
@@ -135,6 +143,9 @@ function setup() {
       touchMode = true;
       hovered = !hovered;
     }
+  });
+  window.addEventListener('mousemove', () => {
+    mouseSeen = true;
   });
   document.addEventListener('mouseleave', () => {
     if (!touchMode) {
@@ -167,13 +178,27 @@ function draw() {
     stepCoins(dt);
   }
 
-  background(255);
+  if (params.has('mx')) {
+    cursor = { x: parseFloat(params.get('mx')), y: parseFloat(params.get('my')) };
+  } else if (mouseSeen && !touchMode) {
+    cursor = { x: (mouseX - VIEW.ox) / VIEW.s, y: (mouseY - VIEW.oy) / VIEW.s };
+  } else {
+    cursor = null;
+  }
+
+  // Background cuts with the type: yellow at rest, light grey once it's comic.
+  const comic = Math.max(...lineState.map((s) => s.p)) >= 0.03;
+  const bg = comic ? BG_COMIC : BG_REST;
+  background(bg);
+  if (document.body.style.background !== bg) {
+    document.body.style.background = bg;
+  }
   ctx.save();
   ctx.translate(VIEW.ox, VIEW.oy);
   ctx.scale(VIEW.s, VIEW.s);
   coins.filter((c) => !c.front).forEach(drawCoin);
   if (fontReady) {
-    LINES.forEach((L, i) => drawLine(L, lineState[i].p, i));
+    LINES.forEach((L, i) => drawLine(L, lineState[i].p, i, dt));
   }
   coins.filter((c) => c.front).forEach(drawCoin);
   ctx.restore();
@@ -236,8 +261,8 @@ function setFont(g, weight, size, track) {
 }
 
 // ----- 3D type geometry -----
-// A word's outline at size 100, as a Path2D (for drawing) and as flattened
-// contours (for the extrusion walls). y is down, baseline at 0.
+// A word's glyphs at size 100 as Path2Ds, each with its own ink box, so every
+// letter can move on its own. y is down, baseline at 0.
 function buildWord(word, track) {
   const key = `${word} ${track}`;
   if (wordCache.has(key)) {
@@ -247,159 +272,63 @@ function buildWord(word, track) {
   const size = 100;
   const scale = size / f.unitsPerEm;
   const glyphs = f.stringToGlyphs(word);
-  const path = new Path2D();
-  const contours = [];
-  let cur = null;
+  const out = [];
   let x = 0;
   glyphs.forEach((g, gi) => {
-    const cmds = g.getPath(x, 0, size).commands;
-    let px = 0;
-    let py = 0;
-    cmds.forEach((c) => {
+    const op = g.getPath(x, 0, size);
+    const bb = op.getBoundingBox();
+    const path = new Path2D();
+    op.commands.forEach((c) => {
       if (c.type === 'M') {
         path.moveTo(c.x, c.y);
-        cur = [[c.x, c.y]];
-        contours.push(cur);
       } else if (c.type === 'L') {
         path.lineTo(c.x, c.y);
-        cur.push([c.x, c.y]);
       } else if (c.type === 'Q') {
         path.quadraticCurveTo(c.x1, c.y1, c.x, c.y);
-        for (let t = 1; t <= 8; t++) {
-          const u = t / 8;
-          const v = 1 - u;
-          cur.push([
-            v * v * px + 2 * v * u * c.x1 + u * u * c.x,
-            v * v * py + 2 * v * u * c.y1 + u * u * c.y,
-          ]);
-        }
       } else if (c.type === 'C') {
         path.bezierCurveTo(c.x1, c.y1, c.x2, c.y2, c.x, c.y);
-        for (let t = 1; t <= 10; t++) {
-          const u = t / 10;
-          const v = 1 - u;
-          cur.push([
-            v * v * v * px + 3 * v * v * u * c.x1 + 3 * v * u * u * c.x2 + u * u * u * c.x,
-            v * v * v * py + 3 * v * v * u * c.y1 + 3 * v * u * u * c.y2 + u * u * u * c.y,
-          ]);
-        }
       } else if (c.type === 'Z') {
         path.closePath();
       }
-      if (c.type !== 'Z') {
-        px = c.x;
-        py = c.y;
-      }
     });
+    if (op.commands.length) {
+      out.push({ path, x1: bb.x1, x2: bb.x2, y1: bb.y1, y2: bb.y2, gx: (bb.x1 + bb.x2) / 2 });
+    }
     x += g.advanceWidth * scale + track * size;
     if (gi < glyphs.length - 1) {
       x += f.getKerningValue(g, glyphs[gi + 1]) * scale;
     }
   });
-  // Drop duplicate closing points.
-  contours.forEach((ct) => {
-    const a = ct[0];
-    const b = ct[ct.length - 1];
-    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6) {
-      ct.pop();
-    }
-  });
-
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let big = null;
-  let bigArea = 0;
-  contours.forEach((ct) => {
-    let area = 0;
-    ct.forEach((p, i) => {
-      const q = ct[(i + 1) % ct.length];
-      area += p[0] * q[1] - q[0] * p[1];
-      minX = Math.min(minX, p[0]);
-      maxX = Math.max(maxX, p[0]);
-    });
-    if (Math.abs(area) > bigArea) {
-      bigArea = Math.abs(area);
-      big = ct;
-    }
-  });
-  // Fonts wind every contour with the ink on the same side, so one sign makes
-  // (dy, -dx) point out of the ink for all of them. Find it on the biggest outline.
-  let cx0 = 0;
-  let cy0 = 0;
-  big.forEach((p) => {
-    cx0 += p[0] / big.length;
-    cy0 += p[1] / big.length;
-  });
-  let votes = 0;
-  big.forEach((p, i) => {
-    const q = big[(i + 1) % big.length];
-    const nx = q[1] - p[1];
-    const ny = -(q[0] - p[0]);
-    votes += ((p[0] + q[0]) / 2 - cx0) * nx + ((p[1] + q[1]) / 2 - cy0) * ny;
-  });
+  const minX = Math.min(...out.map((gl) => gl.x1));
+  const maxX = Math.max(...out.map((gl) => gl.x2));
   const capHeight = (f.tables.os2.sCapHeight || f.unitsPerEm * 0.73) * scale;
-  const out = {
-    path,
-    contours,
-    outward: votes > 0 ? 1 : -1,
-    cx: (minX + maxX) / 2,
-    cy: -capHeight / 2,
-    w: maxX - minX,
-    asc: f.ascender * scale,
-    desc: -f.descender * scale,
-  };
-  wordCache.set(key, out);
-  return out;
+  const wd = { glyphs: out, cx: (minX + maxX) / 2, cy: -capHeight / 2, w: maxX - minX };
+  wordCache.set(key, wd);
+  return wd;
 }
 
-// Black silhouette of the face (glyphs + outside stroke), drawn into a sprite
-// once per frame and stacked along the extrusion: it's the outline of the solid.
-const sprites = LINES.map(() => document.createElement('canvas'));
-function silhouette(i, wd, k) {
+// One glyph drawn into an off-screen canvas whose origin is the glyph's pivot
+// (ink centre, cap middle), in comp units at scale k.
+const spriteCanvases = new Map();
+function glyphSprite(key, gl, k, pivotY, paint) {
+  if (!spriteCanvases.has(key)) {
+    spriteCanvases.set(key, document.createElement('canvas'));
+  }
   const pad = STROKE + 4;
-  const left = -wd.w / 2 * k - pad;
-  const right = wd.w / 2 * k + pad;
-  const top = (-wd.asc - wd.cy) * k - pad;
-  const bottom = (wd.desc - wd.cy) * k + pad;
+  const left = (gl.x1 - gl.gx) * k - pad;
+  const right = (gl.x2 - gl.gx) * k + pad;
+  const top = (gl.y1 - pivotY) * k - pad;
+  const bottom = (gl.y2 - pivotY) * k + pad;
   const res = VIEW.s * pixelDensity();
-  const cv = sprites[i];
+  const cv = spriteCanvases.get(key);
   cv.width = Math.ceil((right - left) * res);
   cv.height = Math.ceil((bottom - top) * res);
   const g = cv.getContext('2d');
-  g.setTransform(res * k, 0, 0, res * k, (-left - wd.cx * k) * res, (-top - wd.cy * k) * res);
-  g.fillStyle = INK;
-  g.strokeStyle = INK;
-  g.lineJoin = 'round';
-  g.lineWidth = (STROKE * 2) / k;
-  g.stroke(wd.path);
-  g.fill(wd.path);
+  paint(g, res * k, (-left - gl.gx * k) * res, (-top - pivotY * k) * res, res);
   return { img: cv, x: left, y: top, w: cv.width / res, h: cv.height / res };
 }
 
-const hlSprites = LINES.map(() => document.createElement('canvas'));
-function highlightSprite(i, wd, k, sx, sy) {
-  // sx, sy: the nudge in the line's own (rotated) comp units.
-  const left = -wd.w / 2 * k - 2;
-  const top = (-wd.asc - wd.cy) * k - 2;
-  const right = wd.w / 2 * k + 2;
-  const bottom = (wd.desc - wd.cy) * k + 2;
-  const res = VIEW.s * pixelDensity();
-  const cv = hlSprites[i];
-  cv.width = Math.ceil((right - left) * res);
-  cv.height = Math.ceil((bottom - top) * res);
-  const g = cv.getContext('2d');
-  const ox = (-left - wd.cx * k) * res;
-  const oy = (-top - wd.cy * k) * res;
-  g.setTransform(res * k, 0, 0, res * k, ox, oy);
-  g.fillStyle = HIGHLIGHT;
-  g.fill(wd.path);
-  g.globalCompositeOperation = 'destination-out';
-  g.setTransform(res * k, 0, 0, res * k, ox + sx * res, oy + sy * res);
-  g.fill(wd.path);
-  return { img: cv, x: left, y: top, w: cv.width / res, h: cv.height / res };
-}
-
-function drawLine(L, pRaw, i) {
+function drawLine(L, pRaw, i, dt) {
   const p = Math.max(pRaw, 0);
   const a = L.rest;
   const b = L.blown;
@@ -425,114 +354,109 @@ function drawLine(L, pRaw, i) {
 
   const wd = buildWord(WORD_BLOWN, TRACK_BLOWN);
   const k = w / wd.w;
-  const cosr = Math.cos(rot);
-  const sinr = Math.sin(rot);
-  // Font units -> comp space.
-  const T = (pt) => {
-    const lx = (pt[0] - wd.cx) * k;
-    const ly = (pt[1] - wd.cy) * k;
-    return [x + lx * cosr - ly * sinr, y + lx * sinr + ly * cosr];
-  };
   const depth = b.depth * p;
-  const dx = EX.x * depth;
-  const dy = EX.y * depth;
 
-  // 1. Outline of the whole solid.
-  const sil = silhouette(i, wd, k);
-  for (let d = depth; d > 0; d -= 1) {
-    ctx.save();
-    ctx.translate(x + EX.x * d, y + EX.y * d);
-    ctx.rotate(rot);
-    ctx.drawImage(sil.img, sil.x, sil.y, sil.w, sil.h);
-    ctx.restore();
-  }
-
-  // 2. Extrusion walls: one quad per outline edge that faces the way the
-  // extrusion goes, toned by the light, painted far-to-near.
-  const quads = [];
-  (TYPE_LIT_WALLS ? wd.contours : []).forEach((ct) => {
-    const P = ct.map(T);
-    const n = P.length;
-    const normals = P.map((pa, j) => {
-      const pb = P[(j + 1) % n];
-      const ex = pb[0] - pa[0];
-      const ey = pb[1] - pa[1];
-      const len = Math.hypot(ex, ey) || 1;
-      return [(wd.outward * ey) / len, (-wd.outward * ex) / len];
-    });
-    const tones = normals.map((nm) => WALL_TONE[toneFor([nm[0], nm[1], 0])]);
-    for (let j = 0; j < n; j++) {
-      const nm = normals[j];
-      if (nm[0] * EX.x + nm[1] * EX.y <= 0.01) {
-        continue;
+  // Per letter: where it sits, and its own turn towards the cursor.
+  const letters = wd.glyphs.map((gl, j) => {
+    const lx = (gl.gx - wd.cx) * k;
+    const sx = x + lx * Math.cos(rot);
+    const sy = y + lx * Math.sin(rot);
+    const st = letterState[i][j];
+    const tx = cursor ? constrain((cursor.x - sx) / TILT_RANGE, -1, 1) : 0;
+    const ty = cursor ? constrain((cursor.y - sy) / TILT_RANGE, -1, 1) : 0;
+    if (FREEZE_P !== null) {
+      st.tx = tx;
+      st.ty = ty;
+    } else {
+      const kk = TILT_STIFF * Math.pow(1 - TILT_STAGGER, j) * (1 - i * 0.08);
+      const cc = 2 * TILT_DAMPING * Math.sqrt(kk);
+      for (let n = 0; n < 4; n++) {
+        const h = dt / 4;
+        st.vx += (kk * (tx - st.tx) - cc * st.vx) * h;
+        st.vy += (kk * (ty - st.ty) - cc * st.vy) * h;
+        st.tx += st.vx * h;
+        st.ty += st.vy * h;
       }
-      const pa = P[j];
-      const pb = P[(j + 1) % n];
-      const prev = normals[(j - 1 + n) % n];
-      const turn = Math.acos(constrain(prev[0] * nm[0] + prev[1] * nm[1], -1, 1));
-      quads.push({
-        pa,
-        pb,
-        tone: tones[j],
-        line: turn > CORNER_ANGLE || tones[(j - 1 + n) % n] !== tones[j],
-        key: ((pa[0] + pb[0]) / 2) * EX.x + ((pa[1] + pb[1]) / 2) * EX.y,
-      });
+    }
+    // Leans its top towards the cursor; the extrusion swings away from it, so
+    // you see the side of the letter turned away from you.
+    const ang = rot + TILT_LEAN * st.tx;
+    let ex = EX.x - TILT_TURN * st.tx;
+    let ey = EX.y - TILT_TURN * st.ty;
+    const el = Math.hypot(ex, ey) || 1;
+    ex /= el;
+    ey /= el;
+    return { gl, j, sx, sy, ang, ex, ey };
+  });
+
+  // 1. Black solid behind every letter: its silhouette (glyph + stroke) stacked.
+  letters.forEach((lt) => {
+    const sil = glyphSprite(`s${i}-${lt.j}`, lt.gl, k, wd.cy, (g, sc, ox, oy) => {
+      g.setTransform(sc, 0, 0, sc, ox, oy);
+      g.fillStyle = INK;
+      g.strokeStyle = INK;
+      g.lineJoin = 'round';
+      g.lineWidth = (STROKE * 2) / k;
+      g.stroke(lt.gl.path);
+      g.fill(lt.gl.path);
+    });
+    for (let d = depth; d > 0; d -= 1) {
+      ctx.save();
+      ctx.translate(lt.sx + lt.ex * d, lt.sy + lt.ey * d);
+      ctx.rotate(lt.ang);
+      ctx.drawImage(sil.img, sil.x, sil.y, sil.w, sil.h);
+      ctx.restore();
     }
   });
-  quads.sort((q1, q2) => q1.key - q2.key);
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  quads.forEach((q) => {
-    ctx.beginPath();
-    ctx.moveTo(q.pa[0], q.pa[1]);
-    ctx.lineTo(q.pb[0], q.pb[1]);
-    ctx.lineTo(q.pb[0] + dx, q.pb[1] + dy);
-    ctx.lineTo(q.pa[0] + dx, q.pa[1] + dy);
-    ctx.closePath();
-    ctx.fillStyle = q.tone;
-    ctx.strokeStyle = q.tone;
-    ctx.lineWidth = 1.2;
-    ctx.fill();
-    ctx.stroke();
+
+  // 2. Faces: all strokes first, then all fills, so no stroke lands on a face.
+  const facePass = (fn) => {
+    letters.forEach((lt) => {
+      ctx.save();
+      ctx.translate(lt.sx, lt.sy);
+      ctx.rotate(lt.ang);
+      ctx.scale(k, k);
+      ctx.translate(-lt.gl.gx, -wd.cy);
+      fn(lt);
+      ctx.restore();
+    });
+  };
+  facePass((lt) => {
     ctx.strokeStyle = INK;
-    ctx.lineWidth = DETAIL;
-    ctx.beginPath();
-    ctx.moveTo(q.pa[0] + dx, q.pa[1] + dy);
-    ctx.lineTo(q.pb[0] + dx, q.pb[1] + dy);
-    if (q.line) {
-      ctx.moveTo(q.pa[0], q.pa[1]);
-      ctx.lineTo(q.pa[0] + dx, q.pa[1] + dy);
-    }
-    ctx.stroke();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = (STROKE * 2) / k;
+    ctx.stroke(lt.gl.path);
+  });
+  facePass((lt) => {
+    ctx.fillStyle = toneFor([0, 0, -1]);
+    ctx.fill(lt.gl.path);
   });
 
-  // 3. Face: 12px outside stroke, yellow, and a flat white highlight on the
-  // edges that face the light (the face minus itself nudged away from the light).
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(rot);
-  ctx.scale(k, k);
-  ctx.translate(-wd.cx, -wd.cy);
-  ctx.strokeStyle = INK;
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = (STROKE * 2) / k;
-  ctx.stroke(wd.path);
-  ctx.fillStyle = toneFor([0, 0, -1]);
-  ctx.fill(wd.path);
-  ctx.restore();
-
-  // Highlight = face minus the face nudged away from the light, cut out
-  // off-screen so nothing bleeds round the other edges.
+  // 3. Flat white highlight on edges facing the light: the face minus itself
+  // nudged away from the light, cut out off-screen.
   const away = [-LIGHT[0], -LIGHT[1]];
   const al = Math.hypot(away[0], away[1]);
   const hx = (away[0] / al) * TYPE_HIGHLIGHT;
   const hy = (away[1] / al) * TYPE_HIGHLIGHT;
-  const hl = highlightSprite(i, wd, k, hx * cosr + hy * sinr, -hx * sinr + hy * cosr);
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(rot);
-  ctx.drawImage(hl.img, hl.x, hl.y, hl.w, hl.h);
-  ctx.restore();
+  letters.forEach((lt) => {
+    const c = Math.cos(lt.ang);
+    const s = Math.sin(lt.ang);
+    const nx = hx * c + hy * s;
+    const ny = -hx * s + hy * c;
+    const hl = glyphSprite(`h${i}-${lt.j}`, lt.gl, k, wd.cy, (g, sc, ox, oy, res) => {
+      g.setTransform(sc, 0, 0, sc, ox, oy);
+      g.fillStyle = HIGHLIGHT;
+      g.fill(lt.gl.path);
+      g.globalCompositeOperation = 'destination-out';
+      g.setTransform(sc, 0, 0, sc, ox + nx * res, oy + ny * res);
+      g.fill(lt.gl.path);
+    });
+    ctx.save();
+    ctx.translate(lt.sx, lt.sy);
+    ctx.rotate(lt.ang);
+    ctx.drawImage(hl.img, hl.x, hl.y, hl.w, hl.h);
+    ctx.restore();
+  });
 }
 
 // ---------- coins ----------
@@ -575,10 +499,11 @@ function spawnCoin(wait) {
 }
 
 function stepCoins(dt) {
-  // Coins only exist while hovering. Moving away cuts them, with no fall-out.
+  // Coins are only thrown while hovering. Moving away stops new throws; coins
+  // already in the air finish their arc and fall out.
   const throwing = hovered;
   if (!throwing) {
-    coins = [];
+    coins = coins.filter((c) => c.age > 0);
   }
   // Wider windows get more coins, so the density matches the comp.
   const widthRatio = Math.max((VIEW.r - VIEW.l) / W, 1);
