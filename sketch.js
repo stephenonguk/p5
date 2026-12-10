@@ -26,13 +26,13 @@ const EX = { x: -0.87, y: 0.49 };
 // rest = comp 1, blown = comp 2. x, y = centre of the cap height, w = ink width.
 const LINES = [
   { rest: { x: 570, y: 589, w: 584, rot: 0 },
-    blown: { x: 612, y: 540, w: 770, rot: 0.077, depth: 88 },
+    blown: { x: 612, y: 540, w: 770, rot: -0.077, depth: 88 },
     stiffness: 190 },
   { rest: { x: 570, y: 929, w: 584, rot: 0 },
     blown: { x: 636, y: 948, w: 1030, rot: -0.118, depth: 110 },
     stiffness: 260 },
   { rest: { x: 570, y: 1263, w: 584, rot: 0 },
-    blown: { x: 612, y: 1372, w: 770, rot: 0.077, depth: 88 },
+    blown: { x: 612, y: 1372, w: 770, rot: -0.077, depth: 88 },
     stiffness: 170 },
 ];
 const DAMPING_RATIO = 0.55; // a little overshoot on hover
@@ -51,10 +51,11 @@ const ENTER_PAD = 110;
 const EXIT_PAD = 240;
 
 // Coins
-// Flat artwork (outer ring + inner ring), turned as one flat disc, extruded once.
+// Each coin is a real 3D disc: flat artwork (outer ring + inner ring) on the face,
+// a solid black edge, tumbling in 3D and seen straight on (orthographic).
 const COIN_R = 175;
 const COIN_INNER = 0.76;  // inner ring's outer edge, fraction of the radius
-const COIN_DEPTH = 40;    // extrusion, same direction as the type
+const COIN_THICK = 0.2;   // edge thickness, fraction of the radius
 // Throw: keyed, not physics. Up with ease out 45, hang, down with ease in 45.
 // Times are for a full-screen-height move; shorter throws scale by sqrt(distance),
 // like a real throw (higher goes take longer).
@@ -314,6 +315,8 @@ function spawnCoin(wait) {
     spinThrow: random([-1, 1]) * random(4, 9), // radians whipped on during the throw
     spin: random([-1, 1]) * random(2.5, 5),
     roll: random(-0.45, 0.45),
+    // Tilt of the flip axis towards the viewer, so the edge always reads.
+    tilt: random([-1, 1]) * random(0.35, 0.95),
     rollSpeed: random([-1, 1]) * random(0.5, 1.4),
     front: random() < 0.45,
   };
@@ -374,31 +377,52 @@ function simulateCoins(seconds) {
 
 function drawCoin(c) {
   const R = COIN_R * c.z;
-  // Turning about its vertical axis squashes the flat artwork horizontally.
-  const sx = Math.max(Math.abs(Math.cos(c.a)), 0.015);
+  const T = R * COIN_THICK;
+  // Orientation: flip about the coin's vertical axis (spin), tilt that axis
+  // towards the viewer, then roll in the picture plane.
+  const cs = Math.cos(c.a);
+  const ss = Math.sin(c.a);
+  const ct = Math.cos(c.tilt);
+  const st = Math.sin(c.tilt);
   const cr = Math.cos(c.roll);
   const sr = Math.sin(c.roll);
+  const rot = (x, y, z) => {
+    const x1 = x * cs + z * ss;
+    const z1 = -x * ss + z * cs;
+    const y2 = y * ct - z1 * st;
+    const z2 = y * st + z1 * ct;
+    return [x1 * cr - y2 * sr, x1 * sr + y2 * cr, z2];
+  };
+  const u = rot(1, 0, 0);
+  const v = rot(0, 1, 0);
+  const n = rot(0, 0, 1);
 
-  // Extrusion: the disc's outline swept along the shared direction, as one shape.
-  const SEG = 72;
-  const rim = [];
+  // Solid: both rims, front and back, projected. Their hull is the coin's
+  // silhouette, filled black; that black is the edge you see.
+  const SEG = 64;
+  const pts = [];
   for (let i = 0; i < SEG; i++) {
     const t = (i / SEG) * TWO_PI;
-    const fx = Math.cos(t) * R * sx;
-    const fy = Math.sin(t) * R;
-    rim.push([c.x + fx * cr - fy * sr, c.y + fx * sr + fy * cr]);
+    const ax = Math.cos(t) * R;
+    const ay = Math.sin(t) * R;
+    for (const s of [-T / 2, T / 2]) {
+      pts.push([
+        c.x + ax * u[0] + ay * v[0] + s * n[0],
+        c.y + ax * u[1] + ay * v[1] + s * n[1],
+      ]);
+    }
   }
-  const depth = COIN_DEPTH * c.z;
-  const swept = rim.concat(rim.map((pt) => [pt[0] + EX.x * depth, pt[1] + EX.y * depth]));
   ctx.fillStyle = INK;
-  polyPath(convexHull(swept), 0, 0);
+  polyPath(convexHull(pts), 0, 0);
   ctx.fill();
 
-  // Face: the flat coin artwork, turned. Strokes squash with it, like a real disc.
+  // The face turned towards the viewer gets the flat artwork, mapped onto it.
+  if (Math.abs(n[2]) < 0.01) {
+    return;
+  }
+  const s = n[2] > 0 ? -T / 2 : T / 2;
   ctx.save();
-  ctx.translate(c.x, c.y);
-  ctx.rotate(c.roll);
-  ctx.scale(sx, 1);
+  ctx.transform(u[0], u[1], v[0], v[1], c.x + s * n[0], c.y + s * n[1]);
   ctx.fillStyle = INK;
   ctx.beginPath();
   ctx.arc(0, 0, R, 0, TWO_PI);
