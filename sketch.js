@@ -39,7 +39,8 @@ const LINES = [
     blown: { x: 612, y: 1372, w: 770, rot: -0.077, depth: 88 },
     stiffness: 170 },
 ];
-const DAMPING_RATIO = 0.55; // a little overshoot on hover
+const DAMPING_RATIO = 0.7; // a little overshoot on hover (~15% with the kick)
+const KICK = 1.2;          // hover change kicks the spring so it leaves fast (ease out), not from rest
 const WORD_REST = 'Bills';
 const WORD_BLOWN = 'Paid';
 const WEIGHT_REST = 500;
@@ -108,19 +109,30 @@ const FREEZE_PEEP = params.has('peep') ? parseFloat(params.get('peep')) : null;
 // ---------- peeping critter ----------
 // If nobody activates the copy, a little guy peeps out of a hole on the bottom
 // line's baseline. Measured from Stephen's frame, in comp px.
+const F = 1 / 24;
 const PEEP = {
   firstWait: 3,     // seconds idle after load before the first peep
   againWait: 10,    // seconds hidden between peeps
   open: 0.25,       // hole opens and he rises (ease out 75)
-  closeAt: 2.0,     // after: 0.5 hold, two quick blinks, 1.0 hold
+  overshoot: 0.12,  // he stretches 12% too tall, then settles
+  settle: 0.12,
+  eyesAt: 0.08,     // eyes pop up inside him, with a tiny bounce
+  eyesDur: 0.3,
+  rollUp: [0.3, 0.45],   // pupils roll clockwise...
+  rollDown: [0.55, 0.72], // ...and back down
+  roll: 0.3,        // radians (about 17 degrees) around each eye's centre
+  // 0.5 hold after he's out, then two blinks of 4 frames shut, 3 open between.
+  blinks: [[0.75, 0.75 + 4 * F], [0.75 + 7 * F, 0.75 + 11 * F]],
+  closeAt: 0.75 + 11 * F + 1.0, // 1s hold after the second blink
   close: 0.15,      // ducks back down (ease in 75)
-  blinks: [[0.75, 0.75 + 2 / 24], [0.75 + 4 / 24, 0.75 + 6 / 24]], // 2 frames shut each
-  cx: 765,          // centre of his head
-  slotL: 498,       // hole's left end (under the first l)
-  slotR: 1034,      // hole's right end (past the s)
-  slotLine: 16,     // the hole, seen edge-on
-  headRX: 105,
-  headRY: 96,
+  cx: 757,          // his peak, in comp x
+  // Outline from Stephen's frame: [x from the peak, height above the baseline].
+  mound: [[-259, 0], [-217, 13], [-167, 30], [-117, 50], [-67, 76], [0, 95],
+    [66, 76], [100, 60], [133, 41], [183, 23], [233, 13], [273, 0]],
+  bar: 14,          // the hole, seen edge-on
+  // Eyes: left/right/bottom/height, pupil radius. The right eye is in front.
+  eyes: [{ l: -84, r: 10, b: -3, h: 60, pr: 30 }, { l: 1, r: 100, b: -3, h: 52, pr: 28 }],
+  look: [-17, -11], // both pupils sit this far from their eye's centre (up-left)
   nudgeLift: 20,    // type nearest him lifts this much
   nudgeTilt: 0.07,  // and tips away from him (radians)
   nudgeReach: 150,  // how far along the line the nudge spreads
@@ -158,8 +170,9 @@ function setup() {
       resolve();
     });
   });
-  Promise.all([restFont, outlines]).then(() => {
+  Promise.all([restFont, outlines, document.fonts.load(`100px ${DOLLAR_FONT}`)]).then(() => {
     fontReady = true;
+    warmUp();
   });
 
   // Touch: a tap toggles the blow-up. Touch moves are ignored.
@@ -186,7 +199,8 @@ function setup() {
 }
 
 function draw() {
-  const dt = Math.min(deltaTime / 1000, 1 / 30);
+  // Up to 1/20s per frame stays in real time; only a real stall slows things down.
+  const dt = Math.min(deltaTime / 1000, 1 / 20);
 
   if (!touchMode) {
     updateHover();
@@ -233,6 +247,27 @@ function draw() {
   ctx.restore();
 }
 
+// Draw everything the first hover needs once at load (off the visible frame:
+// the next frame paints over it), so the first hover doesn't hitch.
+function warmUp() {
+  const saved = { hovered, wasRaining, spawnClock };
+  ctx.save();
+  ctx.translate(VIEW.ox, VIEW.oy);
+  ctx.scale(VIEW.s, VIEW.s);
+  LINES.forEach((L, i) => drawLine(L, 1, i, 0));
+  LINES.forEach((L, i) => drawLine(L, 0.5, i, 0));
+  hovered = true;
+  wasRaining = false;
+  stepCoins(1 / 60);
+  coins.forEach((c) => {
+    c.age = Math.max(c.age, 0.3);
+    drawCoin(c);
+  });
+  ctx.restore();
+  coins = [];
+  ({ hovered, wasRaining, spawnClock } = saved);
+}
+
 // ---------- critter ----------
 
 function stepPeep(dt) {
@@ -263,25 +298,42 @@ function stepPeep(dt) {
   }
 }
 
-// How far out he is (0..1), how open the hole is (0..1), and whether his eyes are open.
+// His pose at time peepT: mound height scale, hole width, eye lift, pupil roll, blink.
 function peepPose() {
+  const none = { head: 0, slot: 0, eyesY: 0, roll: 0, eyes: false };
   if (peepT === null) {
-    return { head: 0, slot: 0, eyes: true };
+    return none;
   }
   const t = peepT;
-  let head = 1;
-  let slot = 1;
+  const out75 = (u) => 1 - Math.pow(1 - constrain(u, 0, 1), 3);
+  const inout = (u) => {
+    u = constrain(u, 0, 1);
+    return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+  };
+  const back = (u) => {
+    // ease out with a ~10% overshoot: the tiny bounce
+    u = constrain(u, 0, 1);
+    const c1 = 1.70158;
+    return 1 + (c1 + 1) * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2);
+  };
+  const slot = out75((t / PEEP.open) * 1.35); // the hole leads him slightly
+  let head;
   if (t < PEEP.open) {
-    const u = t / PEEP.open;
-    head = 1 - Math.pow(1 - u, 3);
-    slot = 1 - Math.pow(1 - Math.min(u * 1.35, 1), 3); // the hole leads him slightly
-  } else if (t >= PEEP.closeAt) {
-    const u = Math.min((t - PEEP.closeAt) / PEEP.close, 1);
-    head = 1 - Math.pow(u, 3);
-    slot = head;
+    head = (1 + PEEP.overshoot) * out75(t / PEEP.open);
+  } else {
+    head = 1 + PEEP.overshoot * (1 - inout((t - PEEP.open) / PEEP.settle));
   }
-  const eyes = !PEEP.blinks.some(([a, b]) => t >= a && t < b);
-  return { head, slot, eyes };
+  const eyesY = (1 - back((t - PEEP.eyesAt) / PEEP.eyesDur)) * 70;
+  let roll = PEEP.roll * out75((t - PEEP.rollUp[0]) / (PEEP.rollUp[1] - PEEP.rollUp[0]));
+  if (t >= PEEP.rollDown[0]) {
+    roll *= 1 - inout((t - PEEP.rollDown[0]) / (PEEP.rollDown[1] - PEEP.rollDown[0]));
+  }
+  let shrink = 1;
+  if (t >= PEEP.closeAt) {
+    shrink = 1 - Math.pow(constrain((t - PEEP.closeAt) / PEEP.close, 0, 1), 3);
+  }
+  const eyes = t >= PEEP.eyesAt && !PEEP.blinks.some(([a, b]) => t >= a && t < b);
+  return { head: head * shrink, slot: slot * shrink, eyesY, roll, eyes };
 }
 
 function bottomBaseline() {
@@ -291,72 +343,94 @@ function bottomBaseline() {
   return L.y + (m.cap / 2) * k;
 }
 
+// Smooth curve through points (Catmull-Rom as beziers).
+function smoothPath(pts) {
+  const path = new Path2D();
+  path.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(i - 1, 0)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(i + 2, pts.length - 1)];
+    path.bezierCurveTo(
+      p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6,
+      p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6,
+      p2[0], p2[1]);
+  }
+  path.closePath();
+  return path;
+}
+
+// A dome with a flat bottom and rounded bottom corners.
+function eyePath(e) {
+  const r = 9;
+  const path = new Path2D();
+  path.moveTo(e.l, e.b - r);
+  path.arcTo(e.l, e.b, e.l + r, e.b, r);
+  path.lineTo(e.r - r, e.b);
+  path.arcTo(e.r, e.b, e.r, e.b - r, r);
+  path.ellipse((e.l + e.r) / 2, e.b - r, (e.r - e.l) / 2, e.h - r, 0, 0, Math.PI, true);
+  path.closePath();
+  return path;
+}
+
 function drawCritter() {
   const pose = peepPose();
-  if (pose.head <= 0 && pose.slot <= 0) {
+  if (pose.head <= 0.001 && pose.slot <= 0.001) {
     return;
   }
   const base = bottomBaseline();
-  const cx = PEEP.cx;
-  const rx = PEEP.headRX;
-  const ry = PEEP.headRY;
-
-  // Head + wedge, rising out of the hole: clipped to above the slot.
   ctx.save();
-  ctx.beginPath();
-  ctx.rect(cx - 2000, base - 2000, 4000, 2000 - PEEP.slotLine / 2 + 1);
-  ctx.clip();
-  ctx.translate(0, (1 - pose.head) * (ry + 30));
-  ctx.fillStyle = INK;
-  ctx.beginPath();
-  ctx.ellipse(cx, base, rx, ry, 0, Math.PI, TWO_PI);
-  ctx.fill();
-  const wedgeEnd = cx + (PEEP.slotR - cx) * pose.slot;
-  ctx.beginPath();
-  ctx.moveTo(cx, base);
-  ctx.lineTo(cx + 88, base - 52);
-  ctx.lineTo(Math.max(wedgeEnd, cx + 88), base - 2);
-  ctx.lineTo(Math.max(wedgeEnd, cx + 88), base);
-  ctx.closePath();
-  ctx.fill();
+  ctx.translate(PEEP.cx, base);
 
-  if (pose.eyes) {
-    // Right eye sits behind the left one.
-    const eye = (ex, ey, erx, ery, px, py, pr, gx, gy, gr) => {
-      ctx.save();
-      ctx.beginPath();
-      ctx.ellipse(cx + ex, base + ey, erx, ery, 0, 0, TWO_PI);
+  // The mound: grows out of the hole, as wide as the hole is open.
+  const mound = smoothPath(PEEP.mound.map(([x, h]) => [x * pose.slot, -h * pose.head]));
+  ctx.fillStyle = INK;
+  ctx.fill(mound);
+
+  if (pose.eyes && pose.head > 0.05) {
+    ctx.save();
+    ctx.clip(mound);
+    // Eyes ride down with him when he ducks.
+    ctx.translate(0, pose.eyesY + (1 - Math.min(pose.head, 1)) * 70);
+    PEEP.eyes.forEach((e) => {
+      const shape = eyePath(e);
       ctx.fillStyle = HIGHLIGHT;
-      ctx.fill();
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = DETAIL * 1.5;
-      ctx.stroke();
-      ctx.clip();
+      ctx.fill(shape);
+      ctx.save();
+      ctx.clip(shape);
+      // Both pupils look the same way; the roll turns them clockwise round the eye.
+      const ecx = (e.l + e.r) / 2;
+      const ecy = e.b - e.h * 0.45;
+      const c = Math.cos(pose.roll);
+      const sn = Math.sin(pose.roll);
+      const px = ecx + PEEP.look[0] * c - PEEP.look[1] * sn;
+      const py = ecy + PEEP.look[0] * sn + PEEP.look[1] * c;
       ctx.fillStyle = INK;
       ctx.beginPath();
-      ctx.arc(cx + px, base + py, pr, 0, TWO_PI);
+      ctx.arc(px, py, e.pr, 0, TWO_PI);
       ctx.fill();
       ctx.fillStyle = HIGHLIGHT;
       ctx.beginPath();
-      ctx.arc(cx + gx, base + gy, gr, 0, TWO_PI);
+      ctx.ellipse(px + 3, py - 9, 6.5, 4, -0.45, 0, TWO_PI);
       ctx.fill();
       ctx.restore();
-    };
-    eye(45, -32, 48, 29, 20, -43, 22, 20, -50, 4);
-    eye(-45, -37, 45, 29, -46, -48, 20, -55, -57, 4.5);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = DETAIL * 1.5;
+      ctx.stroke(shape);
+    });
+    ctx.restore();
   }
-  ctx.restore();
 
-  // The hole itself, seen edge-on, opening out from under him.
-  if (pose.slot > 0) {
-    ctx.strokeStyle = INK;
-    ctx.lineCap = 'round';
-    ctx.lineWidth = PEEP.slotLine;
-    ctx.beginPath();
-    ctx.moveTo(cx - (cx - PEEP.slotL) * pose.slot, base);
-    ctx.lineTo(cx + (PEEP.slotR - cx) * pose.slot, base);
-    ctx.stroke();
-  }
+  // The hole, seen edge-on, opening out from under him.
+  ctx.strokeStyle = INK;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = PEEP.bar;
+  ctx.beginPath();
+  ctx.moveTo(PEEP.mound[0][0] * pose.slot, 0);
+  ctx.lineTo(PEEP.mound[PEEP.mound.length - 1][0] * pose.slot, 0);
+  ctx.stroke();
+  ctx.restore();
 }
 
 // ---------- hover + springs ----------
@@ -372,12 +446,17 @@ function updateHover() {
 
 function stepSprings(dt) {
   const target = hovered ? 1 : 0;
+  const kicked = target !== stepSprings.lastTarget;
+  stepSprings.lastTarget = target;
   const sub = 4;
   const h = dt / sub;
   LINES.forEach((L, i) => {
     const s = lineState[i];
     const k = L.stiffness;
     const c = 2 * DAMPING_RATIO * Math.sqrt(k);
+    if (kicked) {
+      s.v += KICK * Math.sqrt(k) * (target - s.p);
+    }
     for (let n = 0; n < sub; n++) {
       s.v += (k * (target - s.p) - c * s.v) * h;
       s.p += s.v * h;
@@ -516,7 +595,7 @@ function drawLine(L, pRaw, i, dt) {
       const cw = ctx.measureText(WORD_REST[j]).width;
       const charX = ox + before + cw / 2;
       const off = x + charX - PEEP.cx;
-      const reach = Math.exp(-Math.pow(off / PEEP.nudgeReach, 2)) * pose.head;
+      const reach = Math.exp(-Math.pow(off / PEEP.nudgeReach, 2)) * Math.min(pose.head, 1.1);
       ctx.save();
       ctx.translate(x + charX, y + oy - PEEP.nudgeLift * reach);
       ctx.rotate(rot + Math.sign(off) * PEEP.nudgeTilt * reach);
