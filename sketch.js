@@ -103,6 +103,31 @@ const MAX_COINS = 24;
 const params = new URLSearchParams(location.search);
 const FREEZE_P = params.has('p') ? parseFloat(params.get('p')) : null;
 const FREEZE_T = params.has('t') ? parseFloat(params.get('t')) : null;
+const FREEZE_PEEP = params.has('peep') ? parseFloat(params.get('peep')) : null;
+
+// ---------- peeping critter ----------
+// If nobody activates the copy, a little guy peeps out of a hole on the bottom
+// line's baseline. Measured from Stephen's frame, in comp px.
+const PEEP = {
+  firstWait: 3,     // seconds idle after load before the first peep
+  againWait: 10,    // seconds hidden between peeps
+  open: 0.25,       // hole opens and he rises (ease out 75)
+  closeAt: 2.0,     // after: 0.5 hold, two quick blinks, 1.0 hold
+  close: 0.15,      // ducks back down (ease in 75)
+  blinks: [[0.75, 0.75 + 2 / 24], [0.75 + 4 / 24, 0.75 + 6 / 24]], // 2 frames shut each
+  cx: 765,          // centre of his head
+  slotL: 498,       // hole's left end (under the first l)
+  slotR: 1034,      // hole's right end (past the s)
+  slotLine: 16,     // the hole, seen edge-on
+  headRX: 105,
+  headRY: 96,
+  nudgeLift: 20,    // type nearest him lifts this much
+  nudgeTilt: 0.07,  // and tips away from him (radians)
+  nudgeReach: 150,  // how far along the line the nudge spreads
+};
+let peepT = null;     // seconds into the current peep, or null
+let peepIdle = 0;
+let peepWait = PEEP.firstWait;
 
 let ctx;
 let fontReady = false;
@@ -177,6 +202,7 @@ function draw() {
   if (FREEZE_T === null) {
     stepCoins(dt);
   }
+  stepPeep(dt);
 
   if (params.has('mx')) {
     cursor = { x: parseFloat(params.get('mx')), y: parseFloat(params.get('my')) };
@@ -201,7 +227,136 @@ function draw() {
     LINES.forEach((L, i) => drawLine(L, lineState[i].p, i, dt));
   }
   coins.filter((c) => c.front).forEach(drawCoin);
+  if (fontReady) {
+    drawCritter();
+  }
   ctx.restore();
+}
+
+// ---------- critter ----------
+
+function stepPeep(dt) {
+  if (FREEZE_PEEP !== null) {
+    peepT = FREEZE_PEEP;
+    return;
+  }
+  const active = hovered || Math.max(...lineState.map((s) => s.p)) >= 0.03;
+  if (active) {
+    // Activating cuts him (the whole screen cuts anyway) and restarts the wait.
+    peepT = null;
+    peepIdle = 0;
+    peepWait = PEEP.firstWait;
+    return;
+  }
+  if (peepT === null) {
+    peepIdle += dt;
+    if (peepIdle >= peepWait) {
+      peepT = 0;
+    }
+  } else {
+    peepT += dt;
+    if (peepT >= PEEP.closeAt + PEEP.close) {
+      peepT = null;
+      peepIdle = 0;
+      peepWait = PEEP.againWait;
+    }
+  }
+}
+
+// How far out he is (0..1), how open the hole is (0..1), and whether his eyes are open.
+function peepPose() {
+  if (peepT === null) {
+    return { head: 0, slot: 0, eyes: true };
+  }
+  const t = peepT;
+  let head = 1;
+  let slot = 1;
+  if (t < PEEP.open) {
+    const u = t / PEEP.open;
+    head = 1 - Math.pow(1 - u, 3);
+    slot = 1 - Math.pow(1 - Math.min(u * 1.35, 1), 3); // the hole leads him slightly
+  } else if (t >= PEEP.closeAt) {
+    const u = Math.min((t - PEEP.closeAt) / PEEP.close, 1);
+    head = 1 - Math.pow(u, 3);
+    slot = head;
+  }
+  const eyes = !PEEP.blinks.some(([a, b]) => t >= a && t < b);
+  return { head, slot, eyes };
+}
+
+function bottomBaseline() {
+  const L = LINES[2].rest;
+  const m = inkMetrics(WEIGHT_REST, WORD_REST, 0);
+  const k = L.w / (m.left + m.right);
+  return L.y + (m.cap / 2) * k;
+}
+
+function drawCritter() {
+  const pose = peepPose();
+  if (pose.head <= 0 && pose.slot <= 0) {
+    return;
+  }
+  const base = bottomBaseline();
+  const cx = PEEP.cx;
+  const rx = PEEP.headRX;
+  const ry = PEEP.headRY;
+
+  // Head + wedge, rising out of the hole: clipped to above the slot.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(cx - 2000, base - 2000, 4000, 2000 - PEEP.slotLine / 2 + 1);
+  ctx.clip();
+  ctx.translate(0, (1 - pose.head) * (ry + 30));
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.ellipse(cx, base, rx, ry, 0, Math.PI, TWO_PI);
+  ctx.fill();
+  const wedgeEnd = cx + (PEEP.slotR - cx) * pose.slot;
+  ctx.beginPath();
+  ctx.moveTo(cx, base);
+  ctx.lineTo(cx + 88, base - 52);
+  ctx.lineTo(Math.max(wedgeEnd, cx + 88), base - 2);
+  ctx.lineTo(Math.max(wedgeEnd, cx + 88), base);
+  ctx.closePath();
+  ctx.fill();
+
+  if (pose.eyes) {
+    // Right eye sits behind the left one.
+    const eye = (ex, ey, erx, ery, px, py, pr, gx, gy, gr) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(cx + ex, base + ey, erx, ery, 0, 0, TWO_PI);
+      ctx.fillStyle = HIGHLIGHT;
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = DETAIL * 1.5;
+      ctx.stroke();
+      ctx.clip();
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.arc(cx + px, base + py, pr, 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = HIGHLIGHT;
+      ctx.beginPath();
+      ctx.arc(cx + gx, base + gy, gr, 0, TWO_PI);
+      ctx.fill();
+      ctx.restore();
+    };
+    eye(45, -32, 48, 29, 20, -43, 22, 20, -50, 4);
+    eye(-45, -37, 45, 29, -46, -48, 20, -55, -57, 4.5);
+  }
+  ctx.restore();
+
+  // The hole itself, seen edge-on, opening out from under him.
+  if (pose.slot > 0) {
+    ctx.strokeStyle = INK;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = PEEP.slotLine;
+    ctx.beginPath();
+    ctx.moveTo(cx - (cx - PEEP.slotL) * pose.slot, base);
+    ctx.lineTo(cx + (PEEP.slotR - cx) * pose.slot, base);
+    ctx.stroke();
+  }
 }
 
 // ---------- hover + springs ----------
@@ -343,12 +498,31 @@ function drawLine(L, pRaw, i, dt) {
     const size = (w / (m.left + m.right)) * 100;
     const k = size / 100;
     setFont(ctx, WEIGHT_REST, size, 0);
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(rot);
+    const ox = -((m.right - m.left) / 2) * k;
+    const oy = (m.cap / 2) * k;
     ctx.fillStyle = INK;
-    ctx.fillText(WORD_REST, -((m.right - m.left) / 2) * k, (m.cap / 2) * k);
-    ctx.restore();
+    const pose = i === 2 ? peepPose() : null;
+    if (!pose || pose.head <= 0) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rot);
+      ctx.fillText(WORD_REST, ox, oy);
+      ctx.restore();
+      return;
+    }
+    // The critter nudges the letters near him: they lift and tip away.
+    for (let j = 0; j < WORD_REST.length; j++) {
+      const before = ctx.measureText(WORD_REST.slice(0, j)).width;
+      const cw = ctx.measureText(WORD_REST[j]).width;
+      const charX = ox + before + cw / 2;
+      const off = x + charX - PEEP.cx;
+      const reach = Math.exp(-Math.pow(off / PEEP.nudgeReach, 2)) * pose.head;
+      ctx.save();
+      ctx.translate(x + charX, y + oy - PEEP.nudgeLift * reach);
+      ctx.rotate(rot + Math.sign(off) * PEEP.nudgeTilt * reach);
+      ctx.fillText(WORD_REST[j], -cw / 2, 0);
+      ctx.restore();
+    }
     return;
   }
 
