@@ -282,7 +282,8 @@ function draw() {
 // Draw everything the first hover needs once at load (off the visible frame:
 // the next frame paints over it), so the first hover doesn't hitch.
 function warmUp() {
-  const saved = { hovered, wasRaining, spawnClock };
+  const saved = { hovered, wasRaining, spawnClock, coins };
+  coins = [];
   ctx.save();
   ctx.translate(VIEW.ox, VIEW.oy);
   ctx.scale(VIEW.s, VIEW.s);
@@ -296,8 +297,7 @@ function warmUp() {
     drawCoin(c);
   });
   ctx.restore();
-  coins = [];
-  ({ hovered, wasRaining, spawnClock } = saved);
+  ({ hovered, wasRaining, spawnClock, coins } = saved);
 }
 
 // ---------- wall ----------
