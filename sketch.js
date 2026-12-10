@@ -109,6 +109,7 @@ const FREEZE_PEEP = params.has('peep') ? parseFloat(params.get('peep')) : null;
 // ---------- peeping critter ----------
 // If nobody activates the copy, a little guy peeps out of a hole on the bottom
 // line's baseline. Measured from Stephen's frame, in comp px.
+const PEEP_ON = false; // the peeping critter: off for now, set true to bring him back
 const F = 1 / 24;
 const PEEP = {
   firstWait: 3,     // seconds idle after load before the first peep
@@ -276,7 +277,7 @@ function stepPeep(dt) {
     return;
   }
   const active = hovered || Math.max(...lineState.map((s) => s.p)) >= 0.03;
-  if (active) {
+  if (active || !PEEP_ON) {
     // Activating cuts him (the whole screen cuts anyway) and restarts the wait.
     peepT = null;
     peepIdle = 0;
