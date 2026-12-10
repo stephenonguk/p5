@@ -1,7 +1,8 @@
 // Bills Bills Bills -> Paid Paid Paid
 // Rest: flat black "Bills". Hover near the copy: it cuts to "Paid" and blows up into
 // extruded yellow 3D type, and coins rain down, spinning, for as long as you stay.
-// Coordinates match the 1155 x 2052 comps; the canvas scales to fit the window.
+// The canvas fills the window. The 1155 x 2052 comp layout is scaled to fit and centred
+// inside it, and the coins rain across the whole window so nothing crops at a box edge.
 //
 // Debug: add ?p=1 to the URL to freeze the type at a given blow-up amount (0..1)
 // and ?t=2 to freeze the coin rain at a given number of seconds.
@@ -68,10 +69,12 @@ let touchMode = false;
 let coins = [];
 let spawnClock = 0;
 let wasRaining = false;
+// Visible window in comp coordinates (set by fitCanvas).
+const VIEW = { s: 1, ox: 0, oy: 0, l: 0, r: W, t: 0, b: H };
 const lineState = LINES.map(() => ({ p: 0, v: 0 }));
 
 function setup() {
-  const c = createCanvas(W, H);
+  const c = createCanvas(windowWidth, windowHeight);
   ctx = drawingContext;
   fitCanvas();
 
@@ -120,19 +123,25 @@ function draw() {
   }
 
   background(255);
+  ctx.save();
+  ctx.translate(VIEW.ox, VIEW.oy);
+  ctx.scale(VIEW.s, VIEW.s);
   coins.filter((c) => !c.front).forEach(drawCoin);
   if (fontReady) {
     LINES.forEach((L, i) => drawLine(L, lineState[i].p));
   }
   coins.filter((c) => c.front).forEach(drawCoin);
+  ctx.restore();
 }
 
 // ---------- hover + springs ----------
 
 function updateHover() {
   const pad = hovered ? EXIT_PAD : ENTER_PAD;
-  const inside = mouseX > ZONE.x0 - pad && mouseX < ZONE.x1 + pad &&
-    mouseY > ZONE.y0 - pad && mouseY < ZONE.y1 + pad;
+  const mx = (mouseX - VIEW.ox) / VIEW.s;
+  const my = (mouseY - VIEW.oy) / VIEW.s;
+  const inside = mx > ZONE.x0 - pad && mx < ZONE.x1 + pad &&
+    my > ZONE.y0 - pad && my < ZONE.y1 + pad;
   hovered = inside;
 }
 
@@ -233,8 +242,8 @@ function drawLine(L, pRaw) {
 function spawnCoin(y) {
   const z = random(0.62, 1.1);
   return {
-    x: random(-40, W + 40),
-    y: y !== undefined ? y : -COIN_R * z - 80,
+    x: random(VIEW.l - 40, VIEW.r + 40),
+    y: y !== undefined ? y : VIEW.t - COIN_R * z - 80,
     z,
     vy: random(680, 920) * z,
     vx: random(-30, 30),
@@ -252,18 +261,20 @@ function stepCoins(dt) {
     // First wave: staggered just above the frame so the screen fills fast.
     for (let i = 0; i < FIRST_WAVE; i++) {
       const c = spawnCoin();
-      c.y = -COIN_R * c.z - i * 380 - random(0, 140);
-      c.x = ((i + random(0.15, 0.85)) / FIRST_WAVE) * (W + 80) - 40;
+      c.y = VIEW.t - COIN_R * c.z - i * 380 - random(0, 140);
+      c.x = VIEW.l - 40 + ((i + random(0.15, 0.85)) / FIRST_WAVE) * (VIEW.r - VIEW.l + 80);
       coins.push(c);
     }
     spawnClock = SPAWN_EVERY * 2;
   }
   wasRaining = raining;
   if (raining) {
+    // Wider windows get more coins, so the density matches the comp.
+    const widthRatio = Math.max((VIEW.r - VIEW.l) / W, 1);
     spawnClock -= dt;
-    while (spawnClock <= 0 && coins.length < MAX_COINS) {
+    while (spawnClock <= 0 && coins.length < MAX_COINS * widthRatio) {
       coins.push(spawnCoin());
-      spawnClock += SPAWN_EVERY * random(0.6, 1.4);
+      spawnClock += (SPAWN_EVERY / widthRatio) * random(0.6, 1.4);
     }
   } else {
     spawnClock = 0;
@@ -274,7 +285,7 @@ function stepCoins(dt) {
     c.a += c.spin * dt;
     c.roll += c.rollSpeed * dt;
   });
-  coins = coins.filter((c) => c.y < H + COIN_R * c.z * 2 + 120);
+  coins = coins.filter((c) => c.y < VIEW.b + COIN_R * c.z * 2 + 120);
 }
 
 function simulateCoins(seconds) {
@@ -391,13 +402,17 @@ function convexHull(points) {
 // ---------- layout ----------
 
 function fitCanvas() {
-  const s = Math.min(windowWidth / W, windowHeight / H);
-  // Only render as many pixels as are on screen (keeps the extrusion stacks fast).
-  pixelDensity(Math.min(Math.max(s * (window.devicePixelRatio || 1), 0.5), 2));
+  resizeCanvas(windowWidth, windowHeight);
+  pixelDensity(Math.min(window.devicePixelRatio || 1, 2));
   ctx = drawingContext;
-  const canvas = document.querySelector('canvas');
-  canvas.style.width = `${W * s}px`;
-  canvas.style.height = `${H * s}px`;
+  const s = Math.min(windowWidth / W, windowHeight / H);
+  VIEW.s = s;
+  VIEW.ox = (windowWidth - W * s) / 2;
+  VIEW.oy = (windowHeight - H * s) / 2;
+  VIEW.l = -VIEW.ox / s;
+  VIEW.r = W + VIEW.ox / s;
+  VIEW.t = -VIEW.oy / s;
+  VIEW.b = H + VIEW.oy / s;
 }
 
 function windowResized() {
