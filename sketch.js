@@ -14,6 +14,10 @@ const YELLOW = '#E4F222';
 const INK = '#000';
 const SHADE = '#AFBA00';     // flat shadow tone
 const HIGHLIGHT = '#FFFFFF'; // flat highlight tone
+const DARK = '#6B7300';      // type walls sit one tone below the coin's scale
+// Type walls are one step darker than a surface facing the same way, so the
+// face always reads as the front.
+const WALL_TONE = { [HIGHLIGHT]: YELLOW, [YELLOW]: SHADE, [SHADE]: DARK };
 const FONT = 'InterV';
 
 // One screen direction for every extrusion, so type and coins share a light.
@@ -42,6 +46,12 @@ const WORD_REST = 'Bills';
 const WORD_BLOWN = 'Paid';
 const WEIGHT_REST = 500;
 const WEIGHT_BLOWN = 820;
+// The 3D type is built from real glyph outlines (static Inter ExtraBold), so each
+// extrusion wall knows which way it faces and can be lit.
+const BLOWN_FONT_FILE = 'fonts/Inter-ExtraBold.ttf';
+const TYPE_HIGHLIGHT = 9;   // width of the flat white highlight on lit edges
+const CORNER_ANGLE = 0.6;   // radians: sharper outline turns get a corner line
+const TYPE_LIT_WALLS = false; // false: solid black sides for contrast; true: toon-lit sides
 const TRACK_BLOWN = -0.03; // 'Paid' tracking, -3% of the font size
 
 // One stroke for everything: the type outline and both coin rings are this wide.
@@ -91,6 +101,8 @@ const FREEZE_T = params.has('t') ? parseFloat(params.get('t')) : null;
 
 let ctx;
 let fontReady = false;
+let glyphFont = null; // opentype font, via p5's loadFont
+const wordCache = new Map();
 let hovered = false;
 let touchMode = false;
 let coins = [];
@@ -106,9 +118,14 @@ function setup() {
   fitCanvas();
 
   document.fonts.load(`100px ${DOLLAR_FONT}`);
-  document.fonts.load(`${WEIGHT_REST} 100px ${FONT}`).then(() => {
-    return document.fonts.load(`${WEIGHT_BLOWN} 100px ${FONT}`);
-  }).then(() => {
+  const restFont = document.fonts.load(`${WEIGHT_REST} 100px ${FONT}`);
+  const outlines = new Promise((resolve) => {
+    loadFont(BLOWN_FONT_FILE, (f) => {
+      glyphFont = f.font;
+      resolve();
+    });
+  });
+  Promise.all([restFont, outlines]).then(() => {
     fontReady = true;
   });
 
@@ -218,29 +235,167 @@ function setFont(g, weight, size, track) {
   }
 }
 
-// The extrusion is the face's own silhouette (glyphs + outside stroke), drawn
-// once into a sprite and stacked, so it can never be fatter than the face.
+// ----- 3D type geometry -----
+// A word's outline at size 100, as a Path2D (for drawing) and as flattened
+// contours (for the extrusion walls). y is down, baseline at 0.
+function buildWord(word, track) {
+  const key = `${word} ${track}`;
+  if (wordCache.has(key)) {
+    return wordCache.get(key);
+  }
+  const f = glyphFont;
+  const size = 100;
+  const scale = size / f.unitsPerEm;
+  const glyphs = f.stringToGlyphs(word);
+  const path = new Path2D();
+  const contours = [];
+  let cur = null;
+  let x = 0;
+  glyphs.forEach((g, gi) => {
+    const cmds = g.getPath(x, 0, size).commands;
+    let px = 0;
+    let py = 0;
+    cmds.forEach((c) => {
+      if (c.type === 'M') {
+        path.moveTo(c.x, c.y);
+        cur = [[c.x, c.y]];
+        contours.push(cur);
+      } else if (c.type === 'L') {
+        path.lineTo(c.x, c.y);
+        cur.push([c.x, c.y]);
+      } else if (c.type === 'Q') {
+        path.quadraticCurveTo(c.x1, c.y1, c.x, c.y);
+        for (let t = 1; t <= 8; t++) {
+          const u = t / 8;
+          const v = 1 - u;
+          cur.push([
+            v * v * px + 2 * v * u * c.x1 + u * u * c.x,
+            v * v * py + 2 * v * u * c.y1 + u * u * c.y,
+          ]);
+        }
+      } else if (c.type === 'C') {
+        path.bezierCurveTo(c.x1, c.y1, c.x2, c.y2, c.x, c.y);
+        for (let t = 1; t <= 10; t++) {
+          const u = t / 10;
+          const v = 1 - u;
+          cur.push([
+            v * v * v * px + 3 * v * v * u * c.x1 + 3 * v * u * u * c.x2 + u * u * u * c.x,
+            v * v * v * py + 3 * v * v * u * c.y1 + 3 * v * u * u * c.y2 + u * u * u * c.y,
+          ]);
+        }
+      } else if (c.type === 'Z') {
+        path.closePath();
+      }
+      if (c.type !== 'Z') {
+        px = c.x;
+        py = c.y;
+      }
+    });
+    x += g.advanceWidth * scale + track * size;
+    if (gi < glyphs.length - 1) {
+      x += f.getKerningValue(g, glyphs[gi + 1]) * scale;
+    }
+  });
+  // Drop duplicate closing points.
+  contours.forEach((ct) => {
+    const a = ct[0];
+    const b = ct[ct.length - 1];
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6) {
+      ct.pop();
+    }
+  });
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let big = null;
+  let bigArea = 0;
+  contours.forEach((ct) => {
+    let area = 0;
+    ct.forEach((p, i) => {
+      const q = ct[(i + 1) % ct.length];
+      area += p[0] * q[1] - q[0] * p[1];
+      minX = Math.min(minX, p[0]);
+      maxX = Math.max(maxX, p[0]);
+    });
+    if (Math.abs(area) > bigArea) {
+      bigArea = Math.abs(area);
+      big = ct;
+    }
+  });
+  // Fonts wind every contour with the ink on the same side, so one sign makes
+  // (dy, -dx) point out of the ink for all of them. Find it on the biggest outline.
+  let cx0 = 0;
+  let cy0 = 0;
+  big.forEach((p) => {
+    cx0 += p[0] / big.length;
+    cy0 += p[1] / big.length;
+  });
+  let votes = 0;
+  big.forEach((p, i) => {
+    const q = big[(i + 1) % big.length];
+    const nx = q[1] - p[1];
+    const ny = -(q[0] - p[0]);
+    votes += ((p[0] + q[0]) / 2 - cx0) * nx + ((p[1] + q[1]) / 2 - cy0) * ny;
+  });
+  const capHeight = (f.tables.os2.sCapHeight || f.unitsPerEm * 0.73) * scale;
+  const out = {
+    path,
+    contours,
+    outward: votes > 0 ? 1 : -1,
+    cx: (minX + maxX) / 2,
+    cy: -capHeight / 2,
+    w: maxX - minX,
+    asc: f.ascender * scale,
+    desc: -f.descender * scale,
+  };
+  wordCache.set(key, out);
+  return out;
+}
+
+// Black silhouette of the face (glyphs + outside stroke), drawn into a sprite
+// once per frame and stacked along the extrusion: it's the outline of the solid.
 const sprites = LINES.map(() => document.createElement('canvas'));
-function silhouette(i, word, weight, size, track, ox, oy, m) {
-  const k = size / 100;
+function silhouette(i, wd, k) {
   const pad = STROKE + 4;
-  const left = ox - m.left * k - pad;
-  const right = ox + m.right * k + pad;
-  const top = oy - m.ascent * k - pad;
-  const bottom = oy + m.descent * k + pad;
+  const left = -wd.w / 2 * k - pad;
+  const right = wd.w / 2 * k + pad;
+  const top = (-wd.asc - wd.cy) * k - pad;
+  const bottom = (wd.desc - wd.cy) * k + pad;
   const res = VIEW.s * pixelDensity();
   const cv = sprites[i];
   cv.width = Math.ceil((right - left) * res);
   cv.height = Math.ceil((bottom - top) * res);
   const g = cv.getContext('2d');
-  g.setTransform(res, 0, 0, res, -left * res, -top * res);
-  setFont(g, weight, size, track);
+  g.setTransform(res * k, 0, 0, res * k, (-left - wd.cx * k) * res, (-top - wd.cy * k) * res);
   g.fillStyle = INK;
   g.strokeStyle = INK;
   g.lineJoin = 'round';
-  g.lineWidth = STROKE * 2;
-  g.strokeText(word, ox, oy);
-  g.fillText(word, ox, oy);
+  g.lineWidth = (STROKE * 2) / k;
+  g.stroke(wd.path);
+  g.fill(wd.path);
+  return { img: cv, x: left, y: top, w: cv.width / res, h: cv.height / res };
+}
+
+const hlSprites = LINES.map(() => document.createElement('canvas'));
+function highlightSprite(i, wd, k, sx, sy) {
+  // sx, sy: the nudge in the line's own (rotated) comp units.
+  const left = -wd.w / 2 * k - 2;
+  const top = (-wd.asc - wd.cy) * k - 2;
+  const right = wd.w / 2 * k + 2;
+  const bottom = (wd.desc - wd.cy) * k + 2;
+  const res = VIEW.s * pixelDensity();
+  const cv = hlSprites[i];
+  cv.width = Math.ceil((right - left) * res);
+  cv.height = Math.ceil((bottom - top) * res);
+  const g = cv.getContext('2d');
+  const ox = (-left - wd.cx * k) * res;
+  const oy = (-top - wd.cy * k) * res;
+  g.setTransform(res * k, 0, 0, res * k, ox, oy);
+  g.fillStyle = HIGHLIGHT;
+  g.fill(wd.path);
+  g.globalCompositeOperation = 'destination-out';
+  g.setTransform(res * k, 0, 0, res * k, ox + sx * res, oy + sy * res);
+  g.fill(wd.path);
   return { img: cv, x: left, y: top, w: cv.width / res, h: cv.height / res };
 }
 
@@ -252,33 +407,38 @@ function drawLine(L, pRaw, i) {
   const y = lerp(a.y, b.y, pRaw);
   const rot = lerp(a.rot, b.rot, pRaw);
   const w = Math.max(lerp(a.w, b.w, pRaw), 50);
-  const weight = constrain(lerp(WEIGHT_REST, WEIGHT_BLOWN, pRaw), 300, 900);
 
-  // The word cuts on the same frame as the colour: no in-between.
-  const word = p < 0.03 ? WORD_REST : WORD_BLOWN;
-  const track = word === WORD_BLOWN ? TRACK_BLOWN : 0;
-  const m = inkMetrics(weight, word, track);
-  const size = (w / (m.left + m.right)) * 100;
-  const k = size / 100;
-  // Draw so the ink box is centred on (x, y).
-  const ox = -((m.right - m.left) / 2) * k;
-  const oy = (m.cap / 2) * k;
-
-  setFont(ctx, weight, size, track);
-
-  // Hard cut from flat black to the yellow 3D look, no colour fade.
+  // Hard cut from flat black "Bills" to the lit 3D "Paid", no colour fade.
   if (p < 0.03) {
+    const m = inkMetrics(WEIGHT_REST, WORD_REST, 0);
+    const size = (w / (m.left + m.right)) * 100;
+    const k = size / 100;
+    setFont(ctx, WEIGHT_REST, size, 0);
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(rot);
     ctx.fillStyle = INK;
-    ctx.fillText(word, ox, oy);
+    ctx.fillText(WORD_REST, -((m.right - m.left) / 2) * k, (m.cap / 2) * k);
     ctx.restore();
     return;
   }
 
+  const wd = buildWord(WORD_BLOWN, TRACK_BLOWN);
+  const k = w / wd.w;
+  const cosr = Math.cos(rot);
+  const sinr = Math.sin(rot);
+  // Font units -> comp space.
+  const T = (pt) => {
+    const lx = (pt[0] - wd.cx) * k;
+    const ly = (pt[1] - wd.cy) * k;
+    return [x + lx * cosr - ly * sinr, y + lx * sinr + ly * cosr];
+  };
   const depth = b.depth * p;
-  const sil = silhouette(i, word, weight, size, track, ox, oy, m);
+  const dx = EX.x * depth;
+  const dy = EX.y * depth;
+
+  // 1. Outline of the whole solid.
+  const sil = silhouette(i, wd, k);
   for (let d = depth; d > 0; d -= 1) {
     ctx.save();
     ctx.translate(x + EX.x * d, y + EX.y * d);
@@ -287,18 +447,92 @@ function drawLine(L, pRaw, i) {
     ctx.restore();
   }
 
-  // Face: yellow glyphs with a 12px black stroke outside them.
+  // 2. Extrusion walls: one quad per outline edge that faces the way the
+  // extrusion goes, toned by the light, painted far-to-near.
+  const quads = [];
+  (TYPE_LIT_WALLS ? wd.contours : []).forEach((ct) => {
+    const P = ct.map(T);
+    const n = P.length;
+    const normals = P.map((pa, j) => {
+      const pb = P[(j + 1) % n];
+      const ex = pb[0] - pa[0];
+      const ey = pb[1] - pa[1];
+      const len = Math.hypot(ex, ey) || 1;
+      return [(wd.outward * ey) / len, (-wd.outward * ex) / len];
+    });
+    const tones = normals.map((nm) => WALL_TONE[toneFor([nm[0], nm[1], 0])]);
+    for (let j = 0; j < n; j++) {
+      const nm = normals[j];
+      if (nm[0] * EX.x + nm[1] * EX.y <= 0.01) {
+        continue;
+      }
+      const pa = P[j];
+      const pb = P[(j + 1) % n];
+      const prev = normals[(j - 1 + n) % n];
+      const turn = Math.acos(constrain(prev[0] * nm[0] + prev[1] * nm[1], -1, 1));
+      quads.push({
+        pa,
+        pb,
+        tone: tones[j],
+        line: turn > CORNER_ANGLE || tones[(j - 1 + n) % n] !== tones[j],
+        key: ((pa[0] + pb[0]) / 2) * EX.x + ((pa[1] + pb[1]) / 2) * EX.y,
+      });
+    }
+  });
+  quads.sort((q1, q2) => q1.key - q2.key);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  quads.forEach((q) => {
+    ctx.beginPath();
+    ctx.moveTo(q.pa[0], q.pa[1]);
+    ctx.lineTo(q.pb[0], q.pb[1]);
+    ctx.lineTo(q.pb[0] + dx, q.pb[1] + dy);
+    ctx.lineTo(q.pa[0] + dx, q.pa[1] + dy);
+    ctx.closePath();
+    ctx.fillStyle = q.tone;
+    ctx.strokeStyle = q.tone;
+    ctx.lineWidth = 1.2;
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = DETAIL;
+    ctx.beginPath();
+    ctx.moveTo(q.pa[0] + dx, q.pa[1] + dy);
+    ctx.lineTo(q.pb[0] + dx, q.pb[1] + dy);
+    if (q.line) {
+      ctx.moveTo(q.pa[0], q.pa[1]);
+      ctx.lineTo(q.pa[0] + dx, q.pa[1] + dy);
+    }
+    ctx.stroke();
+  });
+
+  // 3. Face: 12px outside stroke, yellow, and a flat white highlight on the
+  // edges that face the light (the face minus itself nudged away from the light).
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(rot);
+  ctx.scale(k, k);
+  ctx.translate(-wd.cx, -wd.cy);
   ctx.strokeStyle = INK;
   ctx.lineJoin = 'round';
-  ctx.lineWidth = STROKE * 2;
-  ctx.strokeText(word, ox, oy);
-  ctx.fillStyle = YELLOW;
-  ctx.fillText(word, ox, oy);
+  ctx.lineWidth = (STROKE * 2) / k;
+  ctx.stroke(wd.path);
+  ctx.fillStyle = toneFor([0, 0, -1]);
+  ctx.fill(wd.path);
   ctx.restore();
-  setFont(ctx, weight, size, 0);
+
+  // Highlight = face minus the face nudged away from the light, cut out
+  // off-screen so nothing bleeds round the other edges.
+  const away = [-LIGHT[0], -LIGHT[1]];
+  const al = Math.hypot(away[0], away[1]);
+  const hx = (away[0] / al) * TYPE_HIGHLIGHT;
+  const hy = (away[1] / al) * TYPE_HIGHLIGHT;
+  const hl = highlightSprite(i, wd, k, hx * cosr + hy * sinr, -hx * sinr + hy * cosr);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.drawImage(hl.img, hl.x, hl.y, hl.w, hl.h);
+  ctx.restore();
 }
 
 // ---------- coins ----------
