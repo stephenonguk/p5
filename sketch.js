@@ -1,6 +1,6 @@
 // Bills Bills Bills -> Paid Paid Paid
 // Rest: flat black "Bills". Hover near the copy: it cuts to "Paid" and blows up into
-// extruded yellow 3D type, and coins rain down, spinning, for as long as you stay.
+// extruded yellow 3D type, and coins are chucked up from the bottom, spinning, for as long as you stay.
 // The canvas fills the window. The 1155 x 2052 comp layout is scaled to fit and centred
 // inside it, and the coins rain across the whole window so nothing crops at a box edge.
 //
@@ -40,7 +40,10 @@ const WORD_REST = 'Bills';
 const WORD_BLOWN = 'Paid';
 const WEIGHT_REST = 500;
 const WEIGHT_BLOWN = 820;
-const OUTLINE = 4; // visible black outline on the yellow face
+const TRACK_BLOWN = -0.03; // 'Paid' tracking, -3% of the font size
+
+// One stroke for everything: the type outline and both coin rings are this wide.
+const STROKE = 12;
 
 // Hover zone around the resting copy, with hysteresis so it does not flicker.
 const ZONE = { x0: 278, x1: 862, y0: 450, y1: 1402 };
@@ -48,19 +51,17 @@ const ENTER_PAD = 110;
 const EXIT_PAD = 240;
 
 // Coins
+// Flat artwork (outer ring + inner ring), turned as one flat disc, extruded once.
 const COIN_R = 175;
-const COIN_RING = 12;
-const COIN_RIM = 0.8;      // inner rim radius, fraction of the face
-const COIN_RIM_LINE = 6;
-const COIN_THICK = 0.13;  // edge thickness, fraction of radius
-const COIN_DEPTH = 40;    // comic extrusion, same direction as the type
-// Throw: keyed, not physics. Up with ease out 75, hang, down with ease in 75.
+const COIN_INNER = 0.76;  // inner ring's outer edge, fraction of the radius
+const COIN_DEPTH = 40;    // extrusion, same direction as the type
+// Throw: keyed, not physics. Up with ease out 45, hang, down with ease in 45.
 // Times are for a full-screen-height move; shorter throws scale by sqrt(distance),
 // like a real throw (higher goes take longer).
 const RISE_TIME = 0.8;    // seconds up, for a full-height throw
 const FALL_TIME = 1.0;    // seconds down, from the top of the arc to off screen
-const EASE_UP = 3;        // ease out 75: 1 - (1 - u)^3
-const EASE_DOWN = 3;      // ease in 75: u^3
+const EASE_UP = 2;        // ease out 45: 1 - (1 - u)^2 (75 was ^3)
+const EASE_DOWN = 2;      // ease in 45: u^2
 const BURST = 9;          // coins chucked up the moment you hover
 const BURST_SPREAD = 0.22; // seconds the opening burst is spread over
 const SPAWN_EVERY = 0.3;  // seconds between throws after the burst
@@ -136,7 +137,7 @@ function draw() {
   ctx.scale(VIEW.s, VIEW.s);
   coins.filter((c) => !c.front).forEach(drawCoin);
   if (fontReady) {
-    LINES.forEach((L, i) => drawLine(L, lineState[i].p));
+    LINES.forEach((L, i) => drawLine(L, lineState[i].p, i));
   }
   coins.filter((c) => c.front).forEach(drawCoin);
   ctx.restore();
@@ -171,23 +172,60 @@ function stepSprings(dt) {
 // ---------- type ----------
 
 const measureCache = new Map();
-function inkMetrics(weight, word) {
-  const key = `${Math.round(weight)} ${word}`;
+function inkMetrics(weight, word, track) {
+  const key = `${Math.round(weight)} ${word} ${track}`;
   if (!measureCache.has(key)) {
-    ctx.font = `${Math.round(weight)} 100px ${FONT}`;
-    ctx.textAlign = 'left';
+    setFont(ctx, weight, 100, track);
     const m = ctx.measureText(word);
     const cap = ctx.measureText('B').actualBoundingBoxAscent;
     measureCache.set(key, {
       left: m.actualBoundingBoxLeft,
       right: m.actualBoundingBoxRight,
+      ascent: m.actualBoundingBoxAscent,
+      descent: m.actualBoundingBoxDescent,
       cap,
     });
+    setFont(ctx, weight, 100, 0);
   }
   return measureCache.get(key);
 }
 
-function drawLine(L, pRaw) {
+function setFont(g, weight, size, track) {
+  g.font = `${Math.round(weight)} ${size}px ${FONT}`;
+  g.textAlign = 'left';
+  g.textBaseline = 'alphabetic';
+  if ('letterSpacing' in g) {
+    g.letterSpacing = `${track * size}px`;
+  }
+}
+
+// The extrusion is the face's own silhouette (glyphs + outside stroke), drawn
+// once into a sprite and stacked, so it can never be fatter than the face.
+const sprites = LINES.map(() => document.createElement('canvas'));
+function silhouette(i, word, weight, size, track, ox, oy, m) {
+  const k = size / 100;
+  const pad = STROKE + 4;
+  const left = ox - m.left * k - pad;
+  const right = ox + m.right * k + pad;
+  const top = oy - m.ascent * k - pad;
+  const bottom = oy + m.descent * k + pad;
+  const res = VIEW.s * pixelDensity();
+  const cv = sprites[i];
+  cv.width = Math.ceil((right - left) * res);
+  cv.height = Math.ceil((bottom - top) * res);
+  const g = cv.getContext('2d');
+  g.setTransform(res, 0, 0, res, -left * res, -top * res);
+  setFont(g, weight, size, track);
+  g.fillStyle = INK;
+  g.strokeStyle = INK;
+  g.lineJoin = 'round';
+  g.lineWidth = STROKE * 2;
+  g.strokeText(word, ox, oy);
+  g.fillText(word, ox, oy);
+  return { img: cv, x: left, y: top, w: cv.width / res, h: cv.height / res };
+}
+
+function drawLine(L, pRaw, i) {
   const p = Math.max(pRaw, 0);
   const a = L.rest;
   const b = L.blown;
@@ -199,16 +237,15 @@ function drawLine(L, pRaw) {
 
   // The word cuts on the same frame as the colour: no in-between.
   const word = p < 0.03 ? WORD_REST : WORD_BLOWN;
-  const m = inkMetrics(weight, word);
+  const track = word === WORD_BLOWN ? TRACK_BLOWN : 0;
+  const m = inkMetrics(weight, word, track);
   const size = (w / (m.left + m.right)) * 100;
   const k = size / 100;
   // Draw so the ink box is centred on (x, y).
   const ox = -((m.right - m.left) / 2) * k;
   const oy = (m.cap / 2) * k;
 
-  ctx.font = `${Math.round(weight)} ${size}px ${FONT}`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
+  setFont(ctx, weight, size, track);
 
   // Hard cut from flat black to the yellow 3D look, no colour fade.
   if (p < 0.03) {
@@ -222,27 +259,27 @@ function drawLine(L, pRaw) {
   }
 
   const depth = b.depth * p;
-  ctx.fillStyle = INK;
-  ctx.strokeStyle = INK;
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = OUTLINE * 2;
-  const step = 2;
-  for (let d = depth; d > 0; d -= step) {
+  const sil = silhouette(i, word, weight, size, track, ox, oy, m);
+  for (let d = depth; d > 0; d -= 1) {
     ctx.save();
     ctx.translate(x + EX.x * d, y + EX.y * d);
     ctx.rotate(rot);
-    ctx.fillText(word, ox, oy);
-    ctx.strokeText(word, ox, oy);
+    ctx.drawImage(sil.img, sil.x, sil.y, sil.w, sil.h);
     ctx.restore();
   }
 
+  // Face: yellow glyphs with a 12px black stroke outside them.
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(rot);
+  ctx.strokeStyle = INK;
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = STROKE * 2;
   ctx.strokeText(word, ox, oy);
   ctx.fillStyle = YELLOW;
   ctx.fillText(word, ox, oy);
   ctx.restore();
+  setFont(ctx, weight, size, 0);
 }
 
 // ---------- coins ----------
@@ -337,63 +374,45 @@ function simulateCoins(seconds) {
 
 function drawCoin(c) {
   const R = COIN_R * c.z;
-  const T = R * COIN_THICK;
-  const ca = Math.cos(c.a);
-  const sa = Math.sin(c.a);
+  // Turning about its vertical axis squashes the flat artwork horizontally.
+  const sx = Math.max(Math.abs(Math.cos(c.a)), 0.015);
   const cr = Math.cos(c.roll);
   const sr = Math.sin(c.roll);
 
-  // Face point (fx, fy) on the face at offset s along the axis, spun about the
-  // coin's vertical axis, rolled, then projected straight on.
-  const P = (fx, fy, s) => {
-    const X = fx * ca + s * sa;
-    const Y = fy;
-    return [c.x + X * cr - Y * sr, c.y + X * sr + Y * cr];
-  };
-
-  const SEG = 56;
-  const front = [];
-  const back = [];
-  for (let i = 0; i < SEG; i++) {
-    const t = (i / SEG) * TWO_PI;
-    const fx = Math.cos(t) * R;
-    const fy = Math.sin(t) * R;
-    front.push(P(fx, fy, -T / 2));
-    back.push(P(fx, fy, T / 2));
-  }
-  const hull = convexHull(front.concat(back));
-
-  // Comic extrusion: the coin silhouette stacked along the shared direction.
-  const depth = COIN_DEPTH * c.z;
-  ctx.fillStyle = INK;
-  ctx.strokeStyle = INK;
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = COIN_RING * c.z * 2;
-  for (let d = depth; d >= 0; d -= 3) {
-    polyPath(hull, EX.x * d, EX.y * d);
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // The face turned towards us is yellow with a black ring.
-  const showFront = ca >= 0;
-  const face = showFront ? front : back;
-  const s = showFront ? -T / 2 : T / 2;
-
-  polyPath(face, 0, 0);
-  ctx.stroke();
-  ctx.fillStyle = YELLOW;
-  ctx.fill();
-
-  // Plain coin: just a thin raised rim inside the edge.
+  // Extrusion: the disc's outline swept along the shared direction, as one shape.
+  const SEG = 72;
   const rim = [];
   for (let i = 0; i < SEG; i++) {
     const t = (i / SEG) * TWO_PI;
-    rim.push(P(Math.cos(t) * R * COIN_RIM, Math.sin(t) * R * COIN_RIM, s));
+    const fx = Math.cos(t) * R * sx;
+    const fy = Math.sin(t) * R;
+    rim.push([c.x + fx * cr - fy * sr, c.y + fx * sr + fy * cr]);
   }
-  polyPath(rim, 0, 0);
-  ctx.lineWidth = COIN_RIM_LINE * c.z;
+  const depth = COIN_DEPTH * c.z;
+  const swept = rim.concat(rim.map((pt) => [pt[0] + EX.x * depth, pt[1] + EX.y * depth]));
+  ctx.fillStyle = INK;
+  polyPath(convexHull(swept), 0, 0);
+  ctx.fill();
+
+  // Face: the flat coin artwork, turned. Strokes squash with it, like a real disc.
+  ctx.save();
+  ctx.translate(c.x, c.y);
+  ctx.rotate(c.roll);
+  ctx.scale(sx, 1);
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.arc(0, 0, R, 0, TWO_PI);
+  ctx.fill();
+  ctx.fillStyle = YELLOW;
+  ctx.beginPath();
+  ctx.arc(0, 0, R - STROKE, 0, TWO_PI);
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = STROKE;
+  ctx.beginPath();
+  ctx.arc(0, 0, R * COIN_INNER - STROKE / 2, 0, TWO_PI);
   ctx.stroke();
+  ctx.restore();
 }
 
 function polyPath(pts, dx, dy) {
