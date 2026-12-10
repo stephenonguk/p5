@@ -30,13 +30,13 @@ const EX = { x: -0.87, y: 0.49 };
 // rest = comp 1, blown = comp 2. x, y = centre of the cap height, w = ink width.
 const LINES = [
   { rest: { x: 570, y: 589, w: 584, rot: 0 },
-    blown: { x: 612, y: 540, w: 770, rot: -0.077, depth: 88 },
+    blown: { x: 612, y: 595, w: 770, rot: -0.077, depth: 88 }, // pulled in from 540
     stiffness: 190 },
   { rest: { x: 570, y: 929, w: 584, rot: 0 },
     blown: { x: 636, y: 948, w: 1030, rot: -0.118, depth: 110 },
     stiffness: 260 },
   { rest: { x: 570, y: 1263, w: 584, rot: 0 },
-    blown: { x: 612, y: 1372, w: 770, rot: -0.077, depth: 88 },
+    blown: { x: 612, y: 1310, w: 770, rot: -0.077, depth: 88 }, // pulled in from 1372
     stiffness: 170 },
 ];
 const DAMPING_RATIO = 0.7; // a little overshoot on hover (~15% with the kick)
@@ -58,6 +58,11 @@ const TILT_TURN = 0.6;      // how far the extrusion swings away from the cursor
 const TILT_STIFF = 70;      // first letter's spring; later letters are softer
 const TILT_STAGGER = 0.2;   // each letter's spring is this much softer than the last
 const TILT_DAMPING = 0.75;
+// Ambient idle wobble on "Paid": each letter rocks and bobs on its own slow
+// sine, out of phase with its neighbours, on top of the cursor tilt.
+const WOBBLE_TILT = 0.035;  // radians (about 2 degrees)
+const WOBBLE_BOB = 6;       // comp px up and down
+const WOBBLE_PERIOD = 2.6;  // seconds per rock
 const TRACK_BLOWN = -0.03; // 'Paid' tracking, -3% of the font size
 
 // One stroke for everything: the type outline and both coin rings are this wide.
@@ -614,7 +619,10 @@ function drawLine(L, pRaw, i, dt) {
   const letters = wd.glyphs.map((gl, j) => {
     const lx = (gl.gx - wd.cx) * k;
     const sx = x + lx * Math.cos(rot);
-    const sy = y + lx * Math.sin(rot);
+    const phase = i * 1.9 + j * 1.1;
+    const wt = (millis() / 1000) * TWO_PI;
+    const wob = Math.sin(wt / (WOBBLE_PERIOD * (1 + 0.13 * ((i + j) % 3))) + phase);
+    const sy = y + lx * Math.sin(rot) + WOBBLE_BOB * Math.sin(wt / (WOBBLE_PERIOD * 0.8) + phase * 1.7);
     const st = letterState[i][j];
     const tx = cursor ? constrain((cursor.x - sx) / TILT_RANGE, -1, 1) : 0;
     const ty = cursor ? constrain((cursor.y - sy) / TILT_RANGE, -1, 1) : 0;
@@ -634,7 +642,7 @@ function drawLine(L, pRaw, i, dt) {
     }
     // Leans its top towards the cursor; the extrusion swings away from it, so
     // you see the side of the letter turned away from you.
-    const ang = rot + TILT_LEAN * st.tx;
+    const ang = rot + TILT_LEAN * st.tx + WOBBLE_TILT * wob;
     let ex = EX.x - TILT_TURN * st.tx;
     let ey = EX.y - TILT_TURN * st.ty;
     const el = Math.hypot(ex, ey) || 1;
