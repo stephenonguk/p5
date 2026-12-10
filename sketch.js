@@ -12,6 +12,8 @@ const H = 2052;
 
 const YELLOW = '#E4F222';
 const INK = '#000';
+const SHADE = '#AFBA00';     // flat shadow tone
+const HIGHLIGHT = '#FFFFFF'; // flat highlight tone
 const FONT = 'InterV';
 
 // One screen direction for every extrusion, so type and coins share a light.
@@ -55,7 +57,22 @@ const EXIT_PAD = 240;
 // a solid black edge, tumbling in 3D and seen straight on (orthographic).
 const COIN_R = 175;
 const COIN_INNER = 0.76;  // inner ring's outer edge, fraction of the radius
-const COIN_THICK = 0.2;   // edge thickness, fraction of the radius
+const COIN_THICK = 0.24;  // edge thickness, fraction of the radius
+const COIN_SINK = 0.09;   // centre field sunk this far below the lip, fraction of R
+const COIN_EMBOSS = 0.06;  // the $ stands this far proud of the field
+const COIN_REEDS = 84;    // reeding lines around the edge
+const DETAIL = 4;         // line weight for secondary detail (reeds, field edge, $)
+const DOLLAR_FONT = 'Pirata';
+
+// One light for everything: up-left and in front. Toon lighting, three flat
+// tones by how much a surface faces it.
+const LIGHT = (() => {
+  const v = [-0.5, -0.65, -0.57];
+  const l = Math.hypot(v[0], v[1], v[2]);
+  return v.map((x) => x / l);
+})();
+const LIT_HIGHLIGHT = 0.8;
+const LIT_SHADE = 0.12;
 // Throw: keyed, not physics. Up with ease out 45, hang, down with ease in 45.
 // Times are for a full-screen-height move; shorter throws scale by sqrt(distance),
 // like a real throw (higher goes take longer).
@@ -88,6 +105,7 @@ function setup() {
   ctx = drawingContext;
   fitCanvas();
 
+  document.fonts.load(`100px ${DOLLAR_FONT}`);
   document.fonts.load(`${WEIGHT_REST} 100px ${FONT}`).then(() => {
     return document.fonts.load(`${WEIGHT_BLOWN} 100px ${FONT}`);
   }).then(() => {
@@ -375,11 +393,25 @@ function simulateCoins(seconds) {
   }
 }
 
+function dot3(a, b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+function toneFor(normal) {
+  const d = dot3(normal, LIGHT);
+  if (d > LIT_HIGHLIGHT) {
+    return HIGHLIGHT;
+  }
+  return d > LIT_SHADE ? YELLOW : SHADE;
+}
+
 function drawCoin(c) {
   const R = COIN_R * c.z;
   const T = R * COIN_THICK;
-  // Orientation: flip about the coin's vertical axis (spin), tilt that axis
-  // towards the viewer, then roll in the picture plane.
+  const base = ctx.getTransform();
+
+  // Orientation: flip about the coin's vertical axis, tilt that axis towards
+  // the viewer, then roll in the picture plane. Viewer looks along +z.
   const cs = Math.cos(c.a);
   const ss = Math.sin(c.a);
   const ct = Math.cos(c.tilt);
@@ -396,47 +428,190 @@ function drawCoin(c) {
   const u = rot(1, 0, 0);
   const v = rot(0, 1, 0);
   const n = rot(0, 0, 1);
+  const pt = (r, th, s) => [
+    c.x + r * (Math.cos(th) * u[0] + Math.sin(th) * v[0]) + s * n[0],
+    c.y + r * (Math.cos(th) * u[1] + Math.sin(th) * v[1]) + s * n[1],
+  ];
+  // Outward normal of a cylinder wall at angle th (flip for an inside wall).
+  const wallNormal = (th, inside) => {
+    const k = inside ? -1 : 1;
+    return [0, 1, 2].map((i) => k * (Math.cos(th) * u[i] + Math.sin(th) * v[i]));
+  };
 
-  // Solid: both rims, front and back, projected. Their hull is the coin's
-  // silhouette, filled black; that black is the edge you see.
-  const SEG = 64;
-  const pts = [];
-  for (let i = 0; i < SEG; i++) {
-    const t = (i / SEG) * TWO_PI;
-    const ax = Math.cos(t) * R;
-    const ay = Math.sin(t) * R;
-    for (const s of [-T / 2, T / 2]) {
-      pts.push([
-        c.x + ax * u[0] + ay * v[0] + s * n[0],
-        c.y + ax * u[1] + ay * v[1] + s * n[1],
-      ]);
+  // Which face is towards us, and the face plane as a canvas transform.
+  const sign = n[2] > 0 ? -1 : 1;           // -1: front face (s < 0) faces us
+  const faceN = n.map((x) => x * sign);     // its outward normal
+  const mirror = sign > 0 ? -1 : 1;         // keep the $ reading on the back face
+  const planeAt = (s) => {
+    ctx.setTransform(base.multiply(new DOMMatrix([
+      u[0] * mirror, u[1] * mirror, v[0], v[1],
+      c.x + s * n[0], c.y + s * n[1],
+    ])));
+  };
+  const sFace = (sign * T) / 2;
+  const sFloor = sFace - sign * R * COIN_SINK;
+  const sTop = sFloor + sign * R * COIN_EMBOSS;
+
+  // A cylinder wall of radius r between depths s0 and s1, drawn in flat tones.
+  // Runs of the same tone are merged so there are no seams.
+  const wall = (r, s0, s1, inside) => {
+    const SEG = 72;
+    let run = null;
+    const flush = () => {
+      if (!run) {
+        return;
+      }
+      ctx.fillStyle = run.tone;
+      ctx.beginPath();
+      run.th.forEach((th, i) => {
+        const p = pt(r, th, s0);
+        if (i === 0) {
+          ctx.moveTo(p[0], p[1]);
+        } else {
+          ctx.lineTo(p[0], p[1]);
+        }
+      });
+      for (let i = run.th.length - 1; i >= 0; i--) {
+        const p = pt(r, run.th[i], s1);
+        ctx.lineTo(p[0], p[1]);
+      }
+      ctx.closePath();
+      ctx.fill();
+      run = null;
+    };
+    for (let k = 0; k < SEG; k++) {
+      const th0 = (k / SEG) * TWO_PI;
+      const th1 = ((k + 1) / SEG) * TWO_PI;
+      const N = wallNormal((th0 + th1) / 2, inside);
+      if (N[2] >= 0) {
+        flush();
+        continue;
+      }
+      const tone = toneFor(N);
+      if (run && run.tone === tone) {
+        run.th.push(th1);
+      } else {
+        flush();
+        run = { tone, th: [th0, th1] };
+      }
+    }
+    flush();
+  };
+
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // 1. Silhouette: both rims, hull filled and stroked black = the outline.
+  const rims = [];
+  for (let i = 0; i < 64; i++) {
+    const th = (i / 64) * TWO_PI;
+    rims.push(pt(R, th, -T / 2), pt(R, th, T / 2));
+  }
+  polyPath(convexHull(rims), 0, 0);
+  ctx.fillStyle = INK;
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = STROKE;
+  ctx.stroke();
+
+  // 2. Edge: lit in flat tones, with reeding strokes running across it.
+  wall(R, -T / 2 * 0.999, T / 2 * 0.999, false);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = DETAIL;
+  ctx.beginPath();
+  for (let k = 0; k < COIN_REEDS; k++) {
+    const th = ((k + 0.5) / COIN_REEDS) * TWO_PI;
+    if (wallNormal(th, false)[2] < -0.12) {
+      const a = pt(R, th, -T * 0.4);
+      const b = pt(R, th, T * 0.4);
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
     }
   }
-  ctx.fillStyle = INK;
-  polyPath(convexHull(pts), 0, 0);
-  ctx.fill();
+  ctx.stroke();
 
-  // The face turned towards the viewer gets the flat artwork, mapped onto it.
-  if (Math.abs(n[2]) < 0.01) {
+  if (Math.abs(n[2]) < 0.02) {
+    ctx.setTransform(base);
     return;
   }
-  const s = n[2] > 0 ? -T / 2 : T / 2;
-  ctx.save();
-  ctx.transform(u[0], u[1], v[0], v[1], c.x + s * n[0], c.y + s * n[1]);
+
+  // 3. Face: outer ring, raised band with a flat highlight on the lit side.
+  const faceTone = dot3(faceN, LIGHT) > LIT_SHADE ? YELLOW : SHADE;
+  const rIn = R * COIN_INNER;
+  const rLip = rIn - STROKE;
+  planeAt(sFace);
   ctx.fillStyle = INK;
   ctx.beginPath();
   ctx.arc(0, 0, R, 0, TWO_PI);
   ctx.fill();
-  ctx.fillStyle = YELLOW;
+  ctx.fillStyle = faceTone;
   ctx.beginPath();
   ctx.arc(0, 0, R - STROKE, 0, TWO_PI);
   ctx.fill();
+  if (dot3(faceN, LIGHT) > 0.3) {
+    // Where the light sits, in the face's own 2D coordinates.
+    const phi = Math.atan2(dot3(LIGHT, v), dot3(LIGHT, u) * mirror);
+    const band = R - STROKE - rIn;
+    const rMid = rIn + band / 2;
+    ctx.strokeStyle = HIGHLIGHT;
+    ctx.lineWidth = band * 0.36;
+    ctx.beginPath();
+    ctx.arc(0, 0, rMid, phi - 0.55, phi + 0.35);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, rMid, phi + 0.6, phi + 0.62);
+    ctx.stroke();
+  }
+
+  // 4. Sunken field: clip to the lip, show the inside wall, then the floor.
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(0, 0, rLip, 0, TWO_PI);
+  ctx.clip();
+  ctx.setTransform(base);
+  wall(rLip, sFace, sFloor, true);
+  planeAt(sFloor);
+  ctx.fillStyle = faceTone;
+  ctx.beginPath();
+  ctx.arc(0, 0, rLip, 0, TWO_PI);
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = DETAIL;
+  ctx.stroke();
+
+  // 5. Embossed $: sides stacked from the floor up, then its lit top.
+  if (document.fonts.check(`100px ${DOLLAR_FONT}`)) {
+    const size = rLip * 1.75;
+    ctx.font = `${size}px ${DOLLAR_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    const m = ctx.measureText('$');
+    const oy = (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+    const ox = (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2;
+    const steps = Math.max(2, Math.ceil(R * COIN_EMBOSS));
+    ctx.fillStyle = INK;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = DETAIL;
+    for (let i = 0; i < steps; i++) {
+      planeAt(lerp(sFloor, sTop, i / steps));
+      ctx.fillText('$', ox, oy);
+      ctx.strokeText('$', ox, oy);
+    }
+    planeAt(sTop);
+    ctx.strokeText('$', ox, oy);
+    ctx.fillStyle = faceTone;
+    ctx.fillText('$', ox, oy);
+  }
+  ctx.restore();
+
+  // 6. Lip ring over the edge of the recess.
+  planeAt(sFace);
   ctx.strokeStyle = INK;
   ctx.lineWidth = STROKE;
   ctx.beginPath();
-  ctx.arc(0, 0, R * COIN_INNER - STROKE / 2, 0, TWO_PI);
+  ctx.arc(0, 0, rIn - STROKE / 2, 0, TWO_PI);
   ctx.stroke();
-  ctx.restore();
+  ctx.setTransform(base);
 }
 
 function polyPath(pts, dx, dy) {
