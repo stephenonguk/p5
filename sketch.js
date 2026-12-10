@@ -1,6 +1,6 @@
-// Bills Bills Bills
-// Rest: flat black type. Hover near the copy: it blows up into extruded yellow 3D type
-// and coins rain down, spinning, for as long as you stay.
+// Bills Bills Bills -> Paid Paid Paid
+// Rest: flat black "Bills". Hover near the copy: it cuts to "Paid" and blows up into
+// extruded yellow 3D type, and coins rain down, spinning, for as long as you stay.
 // Coordinates match the 1155 x 2052 comps; the canvas scales to fit the window.
 //
 // Debug: add ?p=1 to the URL to freeze the type at a given blow-up amount (0..1)
@@ -35,6 +35,8 @@ const LINES = [
     stiffness: 170 },
 ];
 const DAMPING_RATIO = 0.55; // a little overshoot on hover
+const WORD_REST = 'Bills';
+const WORD_BLOWN = 'Paid';
 const WEIGHT_REST = 500;
 const WEIGHT_BLOWN = 820;
 const OUTLINE = 4; // visible black outline on the yellow face
@@ -152,12 +154,12 @@ function stepSprings(dt) {
 // ---------- type ----------
 
 const measureCache = new Map();
-function inkMetrics(weight) {
-  const key = Math.round(weight);
+function inkMetrics(weight, word) {
+  const key = `${Math.round(weight)} ${word}`;
   if (!measureCache.has(key)) {
-    ctx.font = `${key} 100px ${FONT}`;
+    ctx.font = `${Math.round(weight)} 100px ${FONT}`;
     ctx.textAlign = 'left';
-    const m = ctx.measureText('Bills');
+    const m = ctx.measureText(word);
     const cap = ctx.measureText('B').actualBoundingBoxAscent;
     measureCache.set(key, {
       left: m.actualBoundingBoxLeft,
@@ -178,7 +180,9 @@ function drawLine(L, pRaw) {
   const w = Math.max(lerp(a.w, b.w, pRaw), 50);
   const weight = constrain(lerp(WEIGHT_REST, WEIGHT_BLOWN, pRaw), 300, 900);
 
-  const m = inkMetrics(weight);
+  // The word cuts on the same frame as the colour: no in-between.
+  const word = p < 0.03 ? WORD_REST : WORD_BLOWN;
+  const m = inkMetrics(weight, word);
   const size = (w / (m.left + m.right)) * 100;
   const k = size / 100;
   // Draw so the ink box is centred on (x, y).
@@ -195,7 +199,7 @@ function drawLine(L, pRaw) {
     ctx.translate(x, y);
     ctx.rotate(rot);
     ctx.fillStyle = INK;
-    ctx.fillText('Bills', ox, oy);
+    ctx.fillText(word, ox, oy);
     ctx.restore();
     return;
   }
@@ -210,17 +214,17 @@ function drawLine(L, pRaw) {
     ctx.save();
     ctx.translate(x + EX.x * d, y + EX.y * d);
     ctx.rotate(rot);
-    ctx.fillText('Bills', ox, oy);
-    ctx.strokeText('Bills', ox, oy);
+    ctx.fillText(word, ox, oy);
+    ctx.strokeText(word, ox, oy);
     ctx.restore();
   }
 
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(rot);
-  ctx.strokeText('Bills', ox, oy);
+  ctx.strokeText(word, ox, oy);
   ctx.fillStyle = YELLOW;
-  ctx.fillText('Bills', ox, oy);
+  ctx.fillText(word, ox, oy);
   ctx.restore();
 }
 
