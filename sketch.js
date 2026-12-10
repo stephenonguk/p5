@@ -15,7 +15,8 @@ const INK = '#000';
 const SHADE = '#AFBA00';     // flat shadow tone
 const HIGHLIGHT = '#FFFFFF'; // flat highlight tone
 const BG_REST = '#E4F222';   // solar yellow behind "Bills Bills Bills"
-const BG_COMIC = '#B196F8';  // the brick wall the comic "Paid" bursts through
+const WALL_ON = false;       // the broken brick wall: off for now, set true to bring it back
+const BG_COMIC = WALL_ON ? '#B196F8' : '#F2F5F9'; // wall purple, or light grey without it
 const HOLE = '#693BE0';      // the dark beyond the hole
 
 // The broken hole, traced from Stephen's frame (its own px). Mapped into the
@@ -124,10 +125,12 @@ const RISE_TIME = 0.8;    // seconds up, for a full-height throw
 const FALL_TIME = 1.0;    // seconds down, from the top of the arc to off screen
 const EASE_UP = 2;        // ease out 45: 1 - (1 - u)^2 (75 was ^3)
 const EASE_DOWN = 2;      // ease in 45: u^2
-const BURST = 9;          // coins chucked up the moment you hover
+// The $ to $$$$ slider sets roughly how many coins are in the air.
+const COINS_MIN = 10;     // $
+const COINS_MAX = 40;     // $$$$
+const COIN_LIFE = 1.7;    // average seconds a coin is up, to pace the throws
+const BURST_SHARE = 0.5;  // half of them come in the opening burst
 const BURST_SPREAD = 0.22; // seconds the opening burst is spread over
-const SPAWN_EVERY = 0.3;  // seconds between throws after the burst
-const MAX_COINS = 24;
 
 const params = new URLSearchParams(location.search);
 const FREEZE_P = params.has('p') ? parseFloat(params.get('p')) : null;
@@ -261,11 +264,12 @@ function draw() {
   background(bg);
   if (document.body.style.background !== bg) {
     document.body.style.background = bg;
+    document.body.style.setProperty('--bg', bg);
   }
   ctx.save();
   ctx.translate(VIEW.ox, VIEW.oy);
   ctx.scale(VIEW.s, VIEW.s);
-  if (comic) {
+  if (comic && WALL_ON) {
     drawWall(Math.max(...lineState.map((s) => s.p)));
   }
   coins.filter((c) => !c.front).forEach(drawCoin);
@@ -832,11 +836,12 @@ function stepCoins(dt) {
   if (!throwing) {
     coins = coins.filter((c) => c.age > 0);
   }
-  // Wider windows get more coins, so the density matches the comp.
-  const widthRatio = Math.max((VIEW.r - VIEW.l) / W, 1);
+  const amountEl = document.getElementById('amount');
+  const amount = amountEl ? parseFloat(amountEl.value) : 0.1;
+  const target = lerp(COINS_MIN, COINS_MAX, amount);
   if (throwing && !wasRaining) {
     // Opening burst: a handful chucked up together.
-    const n = Math.round(BURST * widthRatio);
+    const n = Math.round(target * BURST_SHARE);
     for (let i = 0; i < n; i++) {
       coins.push(spawnCoin(random(0, BURST_SPREAD)));
     }
@@ -845,9 +850,9 @@ function stepCoins(dt) {
   wasRaining = throwing;
   if (throwing) {
     spawnClock -= dt;
-    while (spawnClock <= 0 && coins.length < MAX_COINS * widthRatio) {
+    while (spawnClock <= 0 && coins.length < target * 1.2) {
       coins.push(spawnCoin());
-      spawnClock += (SPAWN_EVERY / widthRatio) * random(0.5, 1.5);
+      spawnClock += (COIN_LIFE / target) * random(0.5, 1.5);
     }
   } else {
     spawnClock = 0;
