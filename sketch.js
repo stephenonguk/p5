@@ -256,7 +256,11 @@ function spawnCoin(y) {
 }
 
 function stepCoins(dt) {
-  const raining = maxLineP() > 0.3;
+  // Coins only exist while hovering. Moving away cuts them, with no fall-out.
+  const raining = hovered;
+  if (!raining) {
+    coins = [];
+  }
   if (raining && !wasRaining) {
     // First wave: staggered just above the frame so the screen fills fast.
     for (let i = 0; i < FIRST_WAVE; i++) {
@@ -297,10 +301,6 @@ function simulateCoins(seconds) {
   for (let t = 0; t < seconds; t += dt) {
     stepCoins(dt);
   }
-}
-
-function maxLineP() {
-  return Math.max(...lineState.map((s) => s.p));
 }
 
 function drawCoin(c) {
