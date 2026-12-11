@@ -12,6 +12,10 @@
 // in a cartoon puff of smoke. And now and then a black FRAUD receipt drifts
 // in: blast it and you pay it; leave it and it's stamped BLOCKED and puffs
 // away free.
+//
+// It's a 60-second round. The clock (bottom right) starts on your first
+// click; nothing counts down before that. When time's up, every receipt goes
+// up in smoke at once and a card shows what you ended on. Click to go again.
 
 const INK = '#000';
 const BG = '#FFFFFF';
@@ -63,6 +67,11 @@ const AIM_SIZE = 64;         // px across
 let aimPath;
 const aim = { shown: false, kick: 0, kv: 0, lean: 0 };
 let blasts = [];             // blast lines: { x, y, born }
+
+// The round.
+const GAME_TIME = 60;        // seconds
+const REPLAY_LOCK = 0.9;     // seconds after time's up before a click restarts
+const game = { phase: 'ready', start: 0, overAt: 0, lastSec: GAME_TIME, pop: 0, pv: 0, rect: null };
 
 // Running total of blasted bills.
 const score = { total: 0, shown: 0, pop: 0, pv: 0, rect: null }; // rect: where the chip sits, receipts bounce off it
@@ -321,13 +330,14 @@ function stepReceipts(dt) {
           resolve(r, null, px, py, nx, ny, depth);
         }
       }
-      // The score chip is solid: out through its nearest side.
-      const b = score.rect;
-      if (b && px > b.x0 && px < b.x1 && py > b.y0 && py < b.y1) {
-        const sides = [[px - b.x0, 1, 0], [b.x1 - px, -1, 0], [py - b.y0, 0, 1], [b.y1 - py, 0, -1]];
-        sides.sort((m, n) => m[0] - n[0]);
-        const [depth, nx, ny] = sides[0];
-        resolve(r, null, px, py, nx, ny, depth);
+      // The score and clock chips are solid: out through the nearest side.
+      for (const b of [score.rect, game.rect]) {
+        if (b && px > b.x0 && px < b.x1 && py > b.y0 && py < b.y1) {
+          const sides = [[px - b.x0, 1, 0], [b.x1 - px, -1, 0], [py - b.y0, 0, 1], [b.y1 - py, 0, -1]];
+          sides.sort((m, n) => m[0] - n[0]);
+          const [depth, nx, ny] = sides[0];
+          resolve(r, null, px, py, nx, ny, depth);
+        }
       }
     }
   }
@@ -589,6 +599,18 @@ function stepCoins(dt) {
 // ---------- loop ----------
 
 function mousePressed() {
+  // Time's up: after a beat, a click starts a new round.
+  if (game.phase === 'over') {
+    if (clock - game.overAt > REPLAY_LOCK) {
+      newRound();
+    }
+    return;
+  }
+  // The first click starts the clock (and still fires).
+  if (game.phase === 'ready') {
+    game.phase = 'play';
+    game.start = clock;
+  }
   // Recoil, and blast lines out of the logo.
   aim.kv += 26;
   blasts.push({ x: mouseX, y: mouseY, born: clock });
@@ -603,6 +625,17 @@ function mousePressed() {
 function draw() {
   const dt = Math.min(deltaTime / 1000, 1 / 30);
   clock += dt;
+  // Before the first click, fuses don't burn: push every due date back.
+  if (game.phase === 'ready') {
+    for (const r of receipts) {
+      if (clock - r.born > POP_IN) {
+        r.born += dt;
+      }
+    }
+  }
+  if (game.phase === 'play' && clock - game.start >= GAME_TIME) {
+    timeUp();
+  }
   // Due dates: overdue receipts get stamped, stamped ones leave after a beat.
   for (const r of receipts) {
     if (!r.dying && clock - r.born > POP_IN + r.due) {
@@ -618,6 +651,9 @@ function draw() {
     return true;
   });
   pending = pending.filter((p) => {
+    if (game.phase === 'over') {
+      return false;
+    }
     if (clock >= p.at && receipts.length < receiptCount()) {
       receipts.push(makeReceipt(p.awayFrom));
       return false;
@@ -652,10 +688,12 @@ function draw() {
   }
 
   drawScore(ctx, dt);
+  drawClock(ctx, dt);
   coins.forEach((c) => Coin.draw(ctx, c, COIN_SCALE));
   drawFloats(ctx);
   drawBlasts(ctx);
-  drawAim(ctx);
+  drawTimeUp(ctx);
+  drawAim(ctx); // the cursor stays on top of everything, the card included
 }
 
 // ---------- cartoon smoke ----------
@@ -787,6 +825,167 @@ function drawSmoke(ctx) {
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.drawImage(smokeLayer, 0, 0);
+  ctx.restore();
+}
+
+// ---------- the round ----------
+
+// Time's up: every receipt goes up in smoke, nothing new comes in.
+function timeUp() {
+  game.phase = 'over';
+  game.overAt = clock;
+  for (const r of receipts) {
+    puff(r.x, r.y, Math.max(r.w, r.h));
+  }
+  receipts = [];
+  pending = [];
+}
+
+function newRound() {
+  score.total = 0;
+  score.shown = 0;
+  floats = [];
+  game.phase = 'play';
+  game.start = clock;
+  game.lastSec = GAME_TIME;
+  const n = receiptCount();
+  for (let i = 0; i < n; i++) {
+    pending.push({ at: clock + 0.1 + i * 0.15, awayFrom: null });
+  }
+}
+
+function secondsLeft() {
+  if (game.phase === 'ready') {
+    return GAME_TIME;
+  }
+  if (game.phase === 'over') {
+    return 0;
+  }
+  return Math.max(0, GAME_TIME - (clock - game.start));
+}
+
+// Bottom right, mirroring the score: a TIME label over a chip. Before the
+// first click it reads BLAST TO START. In the last 10 seconds the chip goes
+// black and bumps on every second.
+function drawClock(ctx, dt) {
+  const left = secondsLeft();
+  const sec = Math.ceil(left);
+  if (sec !== game.lastSec) {
+    if (game.phase === 'play' && sec <= 10) {
+      game.pv += 16;
+    }
+    game.lastSec = sec;
+  }
+  const K = 380;
+  const C = 2 * 0.4 * Math.sqrt(K);
+  game.pv += (-K * game.pop - C * game.pv) * dt;
+  game.pop += game.pv * dt;
+
+  const k = Math.min(1, Math.max(0.65, width / 900));
+  const pad = 22 * k;
+  const urgent = game.phase === 'play' && left <= 10;
+  const label = game.phase === 'ready' ? 'BLAST TO START' : 'TIME';
+  const figure = sec >= 60 ? '1:00' : `0:${String(sec).padStart(2, '0')}`;
+  ctx.save();
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = `850 ${38 * k}px InterV, sans-serif`;
+  const fw = ctx.measureText('0:00').width;
+  const chipW = fw + 28 * k;
+  const chipH = 54 * k;
+  const x = width - pad - chipW;
+  const y = height - pad - chipH;
+  // Label and chip together, plus a little air, as an obstacle for receipts.
+  game.rect = { x0: x - 12, y0: y - 28 * k, x1: width, y1: height };
+
+  ctx.translate(x + chipW, y + chipH);
+  ctx.scale(1 + 0.14 * game.pop, 1 + 0.14 * game.pop);
+  ctx.translate(-(x + chipW), -(y + chipH));
+
+  ctx.fillStyle = INK;
+  ctx.font = `800 ${13 * k}px InterV, sans-serif`;
+  ctx.textAlign = 'right';
+  ctx.fillText(label, x + chipW - 2 * k, y - 9 * k);
+
+  ctx.fillStyle = urgent ? INK : YELLOW;
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect(x, y, chipW, chipH, 12 * k);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = urgent ? '#fff' : INK;
+  ctx.font = `850 ${38 * k}px InterV, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText(figure, x + chipW / 2, y + chipH / 2 + 13 * k);
+  ctx.restore();
+}
+
+// The time's-up card, popped in over the middle of the stage.
+function drawTimeUp(ctx) {
+  if (game.phase !== 'over') {
+    return;
+  }
+  const t = clock - game.overAt - 0.25; // after the smoke's first burst
+  if (t < 0) {
+    return;
+  }
+  const u = constrain(t / 0.45, 0, 1);
+  const c1 = 2.0;
+  const pop = 1 + (c1 + 1) * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2);
+  const k = Math.min(1, Math.max(0.6, width / 900));
+  const w = 420 * k;
+  const h = 250 * k;
+  const owing = score.total < -0.004;
+  ctx.save();
+  ctx.translate(width / 2, height / 2);
+  ctx.rotate(-0.04);
+  ctx.scale(pop, pop);
+  // Card: white, outlined, with the same cool shadow crescent as the receipts.
+  ctx.beginPath();
+  ctx.roundRect(-w / 2, -h / 2, w, h, 22 * k);
+  ctx.fillStyle = PAPER_SHADE;
+  ctx.fill();
+  ctx.save();
+  ctx.clip();
+  ctx.beginPath();
+  ctx.roundRect(-w / 2 - 9, -h / 2 - 9, w, h, 22 * k);
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+  ctx.restore();
+  ctx.beginPath();
+  ctx.roundRect(-w / 2, -h / 2, w, h, 22 * k);
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = INK;
+  ctx.font = `900 ${46 * k}px InterV, sans-serif`;
+  ctx.fillText("TIME'S UP!", 0, -h / 2 + 64 * k);
+  ctx.font = `800 ${13 * k}px InterV, sans-serif`;
+  ctx.fillText('BILLS BLASTED', 0, -h / 2 + 98 * k);
+
+  const figure = money.format(score.total);
+  ctx.font = `850 ${40 * k}px InterV, sans-serif`;
+  const cw = ctx.measureText(figure).width + 32 * k;
+  const ch = 58 * k;
+  ctx.beginPath();
+  ctx.roundRect(-cw / 2, -h / 2 + 110 * k, cw, ch, 12 * k);
+  ctx.fillStyle = owing ? INK : YELLOW;
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.fillStyle = owing ? '#fff' : INK;
+  ctx.fillText(figure, 0, -h / 2 + 110 * k + ch / 2 + 14 * k);
+
+  // Once a click would restart, say so, gently pulsing.
+  if (clock - game.overAt > REPLAY_LOCK) {
+    ctx.font = `700 ${15 * k}px InterV, sans-serif`;
+    ctx.fillStyle = INK;
+    ctx.globalAlpha = 0.6 + 0.4 * (0.5 + 0.5 * Math.sin((clock - game.overAt) * 5));
+    ctx.fillText('Click to play again', 0, h / 2 - 22 * k);
+  }
   ctx.restore();
 }
 
