@@ -204,7 +204,7 @@
 <body>
   <header>
     <h1>Motion scale</h1>
-    <p class="sub">Drag from low touch to high touch.</p>
+    <p class="sub">Drag to see light to expressive motion treatments.</p>
   </header>
 
   <main>
@@ -214,9 +214,9 @@
     </div>
 
     <div class="stage-wrap scale">
-      <div class="ends"><span>Low</span><span>High</span></div>
+      <div class="ends"><span>Light</span><span>Expressive</span></div>
       <div class="track" id="track" role="slider" tabindex="0"
-           aria-label="Motion scale" aria-valuemin="0" aria-valuemax="100">
+           aria-label="Motion scale, light to expressive" aria-valuemin="0" aria-valuemax="100">
         <div class="segs" id="segs"></div>
         <div class="thumb" id="thumb"></div>
       </div>
@@ -230,7 +230,7 @@
   </footer>
 
   <script>
-    // Lowest touch first. Each takes an equal share of the slider.
+    // Lightest first. Each takes an equal share of the slider.
     // 720p H.264, no audio, ~2-3MB each (videos/, with a poster frame each).
     const VIDEOS = [
       { name: 'Bot Board', file: '01_bot-board' },
