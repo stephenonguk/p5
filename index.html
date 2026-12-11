@@ -156,15 +156,10 @@
       transition: opacity 0.15s, translate 0.35s var(--out);
     }
     .tab:hover .label { opacity: 1; translate: -50% 0; }
-    .keys { font-size: 13px; font-weight: 600; opacity: 0.55; white-space: nowrap; }
-    kbd {
-      font: 700 12px/1 "InterV", sans-serif; border: 2px solid currentColor; border-radius: 5px;
-      padding: 2px 5px; margin: 0 1px;
-    }
 
     @media (max-width: 720px) {
       :root { --line: 3px; }
-      .keys, .tools .optional { display: none; }
+      .tools .optional { display: none; }
       .wordmark { font-size: min(28px, 6.3vw); }
       .count { display: none; } /* the yellow tab already says where you are */
       footer { grid-template-columns: 1fr; }
@@ -203,12 +198,11 @@
       <p class="how" id="how"></p>
     </div>
     <div class="reel">
-      <span class="keys"><kbd>←</kbd> <kbd>→</kbd></span>
-      <button class="btn icon" id="prev" aria-label="Previous demo">
+      <button class="btn icon" id="prev" aria-label="Previous demo" title="Previous (←)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
       </button>
       <ol class="tabs" id="tabs" role="tablist" aria-label="Demos"></ol>
-      <button class="btn icon" id="next" aria-label="Next demo">
+      <button class="btn icon" id="next" aria-label="Next demo" title="Next (→)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>
       </button>
     </div>
