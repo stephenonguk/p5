@@ -22,7 +22,13 @@ const BG = '#FFFFFF';
 const YELLOW = '#E4F222';
 const GRAVITY = 1700;
 const COIN_SCALE = 0.42;     // px per coin unit
-const MAX_COINS = 60;        // the coin is heavy to draw; oldest go first past this
+const MAX_COINS = 40;        // oldest go first past this
+// Flying coins are drawn from pre-rendered sprite sheets, not from scratch:
+// one sheet per tilt direction, COIN_FRAMES steps through a full flip. The
+// in-plane spin is a plain rotation when the sprite is drawn.
+const COIN_FRAMES = 32;
+const COIN_TILT = 0.6;
+let coinSheets = null;       // { sheets: [tilted one way, the other], cell, half, pd }
 
 // Receipts
 const RECEIPT_W = 150;
@@ -78,7 +84,8 @@ const score = { total: 0, shown: 0, pop: 0, pv: 0, rect: null }; // rect: where 
 
 function setup() {
   createCanvas(windowWidth, windowHeight);
-  document.fonts.load('100px Pirata');
+  // The $ needs its font before the coin sprites can be rendered.
+  document.fonts.load('100px Pirata').then(() => (coinSheets = renderCoinSheets()));
   document.fonts.load('800 20px InterV');
   aimPath = new Path2D(RAMP_PATH);
   document.addEventListener('mousemove', () => (aim.shown = true));
@@ -91,8 +98,8 @@ function setup() {
 }
 
 function receiptCount() {
-  // About one receipt per 140,000 px² of stage: 6 on a laptop, 3 on a phone.
-  return constrain(Math.round((width * height) / 140000), 3, 7);
+  // About one receipt per 165,000 px² of stage: 5 on a laptop, 3 on a phone.
+  return constrain(Math.round((width * height) / 165000), 3, 6);
 }
 
 // 0 for the smallest total, 1 for the biggest.
@@ -550,7 +557,7 @@ function cashIn(r) {
     gain(r.total, r.x, r.y);
     const t = totalT(r.total);
     // Bigger totals pay out more coins.
-    const n = Math.round(lerp(8, 18, t));
+    const n = Math.round(lerp(6, 12, t));
     fireCoins(r.x, r.y, n, lerp(0.85, 1.1, t));
   }
   rings.push({ x: r.x, y: r.y, born: clock, size: Math.max(r.w, r.h) });
@@ -571,6 +578,47 @@ function cashIn(r) {
 
 // ---------- coins ----------
 
+// One full flip of the coin, lit, for each tilt direction, as sprite sheets.
+function renderCoinSheets() {
+  const pd = Math.min(2, pixelDensity());
+  const half = Coin.R * COIN_Z * COIN_SCALE + 14; // radius plus room for the edge
+  const cell = Math.ceil(half * 2 * pd);
+  const cols = 8;
+  const sheets = [COIN_TILT, -COIN_TILT].map((tilt) => {
+    const sheet = document.createElement('canvas');
+    sheet.width = cell * cols;
+    sheet.height = cell * Math.ceil(COIN_FRAMES / cols);
+    const g = sheet.getContext('2d');
+    for (let f = 0; f < COIN_FRAMES; f++) {
+      g.setTransform(pd, 0, 0, pd, (f % cols) * cell, Math.floor(f / cols) * cell);
+      Coin.draw(g, { x: half, y: half, z: COIN_Z, a: (f / COIN_FRAMES) * TWO_PI, tilt, roll: 0 }, COIN_SCALE);
+    }
+    return sheet;
+  });
+  return { sheets, cell, cols, half, pd };
+}
+
+function drawCoins(ctx) {
+  if (!coinSheets) {
+    return; // a moment at load, before the $ font is in
+  }
+  const { sheets, cell, cols, half, pd } = coinSheets;
+  const base = ctx.getTransform();
+  for (const c of coins) {
+    const f = ((Math.round((c.a / TWO_PI) * COIN_FRAMES) % COIN_FRAMES) + COIN_FRAMES) % COIN_FRAMES;
+    const cs = Math.cos(c.roll);
+    const sn = Math.sin(c.roll);
+    // base × translate(x, y) × rotate(roll), written out so no matrix objects
+    // are made per coin.
+    ctx.setTransform(
+      base.a * cs + base.c * sn, base.b * cs + base.d * sn,
+      base.c * cs - base.a * sn, base.d * cs - base.b * sn,
+      base.a * c.x + base.c * c.y + base.e, base.b * c.x + base.d * c.y + base.f);
+    ctx.drawImage(sheets[c.tilt > 0 ? 0 : 1], (f % cols) * cell, Math.floor(f / cols) * cell, cell, cell, -half, -half, half * 2, half * 2);
+  }
+  ctx.setTransform(base);
+}
+
 // A burst out of (x, y) in every direction with an upward kick.
 function fireCoins(x, y, n, power) {
   for (let i = 0; i < n; i++) {
@@ -583,7 +631,7 @@ function fireCoins(x, y, n, power) {
       z: COIN_Z,
       a: random(TWO_PI),
       spin: random([-1, 1]) * random(7, 15),
-      tilt: random([-1, 1]) * random(0.35, 0.95),
+      tilt: random([-1, 1]) * COIN_TILT, // only the sign matters: it picks the sheet
       roll: random(-0.5, 0.5),
       rollSpeed: random([-1, 1]) * random(0.6, 2),
     });
@@ -705,7 +753,7 @@ function draw() {
 
   drawScore(ctx, dt);
   drawClock(ctx, dt);
-  coins.forEach((c) => Coin.draw(ctx, c, COIN_SCALE));
+  drawCoins(ctx);
   drawFloats(ctx);
   drawBlasts(ctx);
   drawTimeUp(ctx);
