@@ -660,79 +660,134 @@ function draw() {
 
 // ---------- cartoon smoke ----------
 
-// A puff: a lumpy cloud of overlapping circles that blooms out, then shrinks
-// and drifts up, plus a few little puffs thrown off the sides. Drawn the
-// cartoon way: every circle's outline first, then every fill on top, so the
-// lumps merge into one outlined cloud. Each lump has a shadow crescent.
+// A puff, in two beats. First a lumpy cloud of overlapping circles blooms
+// out as one outlined shape. Then it breaks up: every lump splits into a few
+// small puffs that fly on outward (and a little up), each dwindling away to
+// nothing as it goes. Nothing is ever pulled back towards the middle.
+// Drawn the cartoon way: every circle's outline first, then every fill on
+// top, so touching circles merge into one outlined shape and separate into
+// their own outlines as they spread. Each circle has a shadow crescent.
+const SMOKE_LIFE = 1.0;
+const SMOKE_SPLIT = 0.26; // seconds: when the cloud breaks into small puffs
+const SMOKE_LINE = 6;     // px: one outline width for every circle, big or small
+
 function puff(x, y, size) {
   const lumps = [];
   const n = 9;
   for (let i = 0; i < n; i++) {
     const a = (i / n) * TWO_PI + random(-0.3, 0.3);
-    const d = size * random(0.12, 0.3);
-    lumps.push({ dx: Math.cos(a) * d, dy: Math.sin(a) * d * 0.8, r: size * random(0.2, 0.3), delay: random(0, 0.06) });
+    lumps.push({ ux: Math.cos(a), uy: Math.sin(a) * 0.85, d: size * random(0.12, 0.28), r: size * random(0.18, 0.27) });
   }
-  lumps.push({ dx: 0, dy: 0, r: size * 0.34, delay: 0 });
-  const bits = [];
-  for (let i = 0; i < 6; i++) {
-    const a = random(TWO_PI);
-    bits.push({ a, v: size * random(1.6, 2.6), r: size * random(0.06, 0.11) });
+  lumps.push({ ux: 0, uy: 0, d: 0, r: size * 0.32 });
+  // Each lump's small puffs: where in the lump they start, how big, and which
+  // way they fly (roughly away from the centre).
+  for (const l of lumps) {
+    const base = l.d > 0 ? Math.atan2(l.uy, l.ux) : random(TWO_PI);
+    l.kids = Array.from({ length: l.d > 0 ? 3 : 5 }, () => {
+      const at = random(TWO_PI);
+      // Outer lumps' puffs fly roughly away from the centre; the centre lump's
+      // fly out along their own offset. Either way, always outward.
+      const dir = l.d > 0 ? base + random(-0.8, 0.8) : at + random(-0.3, 0.3);
+      return {
+        ox: Math.cos(at) * random(0.15, 0.45), oy: Math.sin(at) * random(0.15, 0.45), // in lump radii
+        rf: random(0.42, 0.6),
+        dx: Math.cos(dir), dy: Math.sin(dir) * 0.85,
+        v: size * random(0.35, 0.75),
+        life: random(0.75, 1), // share of the remaining time it lasts
+      };
+    });
   }
-  // Outline weight: bold, like cartoon smoke, and scaled with the cloud.
-  const line = Math.max(6, size * 0.045);
-  smokes.push({ x, y, born: clock, lumps, bits, line });
+  smokes.push({ x, y, born: clock, lumps });
 }
 
-function drawSmoke(ctx) {
-  const LIFE = 0.75;
-  smokes = smokes.filter((m) => clock - m.born < LIFE);
-  for (const m of smokes) {
-    const t = clock - m.born;
-    const u = t / LIFE;
-    const lift = -40 * u * u;
-    // Every lump and bit as [x, y, radius] at this moment.
-    const circles = [];
+const easeOut3 = (v) => 1 - Math.pow(1 - constrain(v, 0, 1), 3);
+
+// A lump at time t (before the split): pops up to size and pushes out.
+function lumpAt(m, l, t) {
+  const bloom = easeOut3(t / 0.16);
+  const spread = easeOut3(t / SMOKE_SPLIT);
+  const r = l.r * (0.3 + 0.7 * bloom + 0.15 * spread);
+  const d = l.d * (0.5 + 0.5 * bloom) + l.r * 0.35 * spread;
+  return [m.x + l.ux * d, m.y + l.uy * d, r];
+}
+
+// Every circle of a puff at time t, as [x, y, radius].
+function smokeCircles(m, t) {
+  const lift = -60 * Math.pow(t / SMOKE_LIFE, 2);
+  const out = [];
+  if (t < SMOKE_SPLIT) {
     for (const l of m.lumps) {
-      const v = constrain((t - l.delay) / 0.18, 0, 1);
-      const grow = 1 - Math.pow(1 - v, 3) * 1 + 0.18 * Math.sin(v * PI); // blooms with a bump
-      const shrink = u > 0.45 ? 1 - Math.pow((u - 0.45) / 0.55, 1.6) : 1;
-      const r = l.r * grow * shrink;
-      if (r > 0.5) {
-        circles.push([m.x + l.dx * (1 + u * 0.6), m.y + l.dy * (1 + u * 0.6) + lift, r]);
-      }
+      const [x, y, r] = lumpAt(m, l, t);
+      out.push([x, y + lift, r]);
     }
-    for (const b of m.bits) {
-      const e = 1 - Math.pow(1 - u, 2);
-      const r = b.r * (1 - u);
-      if (r > 0.5) {
-        circles.push([m.x + Math.cos(b.a) * b.v * e * 0.5, m.y + Math.sin(b.a) * b.v * e * 0.5 + lift * 1.4, r]);
-      }
-    }
-    ctx.save();
-    // Outlines: one even weight all round. Small bits get a thinner line so
-    // they don't turn into black dots.
-    ctx.fillStyle = INK;
-    for (const [cx, cy, r] of circles) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, r + Math.min(m.line, Math.max(3, r * 0.45)), 0, TWO_PI);
-      ctx.fill();
-    }
-    // Shadow tone, then the lit white nudged up-left: a crescent per lump.
-    // The white stays inside its lump, so it never eats into the outline.
-    ctx.fillStyle = PAPER_SHADE;
-    for (const [cx, cy, r] of circles) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, TWO_PI);
-      ctx.fill();
-    }
-    ctx.fillStyle = '#fff';
-    for (const [cx, cy, r] of circles) {
-      ctx.beginPath();
-      ctx.arc(cx - r * 0.12, cy - r * 0.12, r * 0.8, 0, TWO_PI);
-      ctx.fill();
-    }
-    ctx.restore();
+    return out;
   }
+  // After the split: the small puffs, starting where their lump was.
+  const rest = SMOKE_LIFE - SMOKE_SPLIT;
+  for (const l of m.lumps) {
+    const [lx, ly, lr] = lumpAt(m, l, SMOKE_SPLIT);
+    for (const k of l.kids) {
+      const v = (t - SMOKE_SPLIT) / (rest * k.life);
+      if (v >= 1) {
+        continue;
+      }
+      const go = easeOut3(v) * k.v + (t - SMOKE_SPLIT) * k.v * 0.25; // fast, then drifting
+      const r = lr * k.rf * Math.pow(1 - v, 0.8);
+      // Once it's too small to carry the outline it's gone (no black dots).
+      if (r > SMOKE_LINE * 0.9) {
+        out.push([lx + k.ox * lr + k.dx * go, ly + k.oy * lr + k.dy * go + lift, r]);
+      }
+    }
+  }
+  return out;
+}
+
+let smokeLayer = null; // off-screen canvas each puff is drawn into before fading
+
+function drawSmoke(ctx) {
+  smokes = smokes.filter((m) => clock - m.born < SMOKE_LIFE);
+  if (!smokes.length) {
+    return;
+  }
+  const pd = pixelDensity();
+  if (!smokeLayer) {
+    smokeLayer = document.createElement('canvas');
+  }
+  if (smokeLayer.width !== width * pd || smokeLayer.height !== height * pd) {
+    smokeLayer.width = width * pd;
+    smokeLayer.height = height * pd;
+  }
+  const g = smokeLayer.getContext('2d');
+  g.setTransform(pd, 0, 0, pd, 0, 0);
+  g.clearRect(0, 0, width, height);
+  for (const m of smokes) {
+    const circles = smokeCircles(m, clock - m.born);
+    // Outlines: the same width on every circle, big or small.
+    g.fillStyle = INK;
+    for (const [cx, cy, r] of circles) {
+      g.beginPath();
+      g.arc(cx, cy, r + SMOKE_LINE, 0, TWO_PI);
+      g.fill();
+    }
+    // Shadow tone, then the lit white nudged up-left: a crescent per circle.
+    // The white stays inside its circle, so it never eats into the outline.
+    g.fillStyle = PAPER_SHADE;
+    for (const [cx, cy, r] of circles) {
+      g.beginPath();
+      g.arc(cx, cy, r, 0, TWO_PI);
+      g.fill();
+    }
+    g.fillStyle = '#fff';
+    for (const [cx, cy, r] of circles) {
+      g.beginPath();
+      g.arc(cx - r * 0.12, cy - r * 0.12, r * 0.8, 0, TWO_PI);
+      g.fill();
+    }
+  }
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(smokeLayer, 0, 0);
+  ctx.restore();
 }
 
 // ---------- running total ----------
