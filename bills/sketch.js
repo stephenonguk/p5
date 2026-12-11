@@ -71,7 +71,7 @@ const WEIGHT_REST = 500;
 const WEIGHT_BLOWN = 820;
 // The 3D type is built from real glyph outlines (static Inter ExtraBold), so each
 // extrusion wall knows which way it faces and can be lit.
-const BLOWN_FONT_FILE = 'fonts/Inter-ExtraBold.ttf';
+const BLOWN_FONT_FILE = '../fonts/Inter-ExtraBold.ttf';
 const TYPE_HIGHLIGHT = 9;   // width of the flat white highlight on lit edges
 
 // Each letter of "Paid" turns towards the cursor on its own spring, so the
@@ -136,6 +136,39 @@ const params = new URLSearchParams(location.search);
 const FREEZE_P = params.has('p') ? parseFloat(params.get('p')) : null;
 const FREEZE_T = params.has('t') ? parseFloat(params.get('t')) : null;
 const FREEZE_PEEP = params.has('peep') ? parseFloat(params.get('peep')) : null;
+
+// ---------- render mode ----------
+// ?render plays a scripted take (TAKE below) on a fixed clock with seeded
+// randomness, one frame per window.renderFrame(n) call, so tools/render.mjs can
+// save a clean PNG sequence. Same take, same frames, every time.
+// Options: &fps=30 &w=1080 &h=1920 &d=1 (pixel density) &seed=7
+const RENDER = params.has('render');
+const RENDER_FPS = parseFloat(params.get('fps')) || 30;
+const RENDER_W = parseInt(params.get('w'), 10) || 1080;
+const RENDER_H = parseInt(params.get('h'), 10) || 1920;
+const RENDER_D = parseFloat(params.get('d')) || 1;
+const RENDER_SEED = parseInt(params.get('seed'), 10) || 7;
+
+// The take. cursor: [seconds, x, y] in comp px (1155 x 2052). The hover zone
+// decides when it cuts to "Paid", just like a real mouse; park the cursor off
+// the comp to leave. A repeated position is a hold. Moves are smooth curves
+// through the keys. amount: [seconds, 0..1], the 💸 to 🤑 slider, eased.
+const TAKE = {
+  duration: 8,
+  cursor: [
+    [0, 1350, 2300], [0.9, 1350, 2300],
+    [1.7, 720, 1010],
+    [2.6, 940, 660],
+    [3.6, 340, 1150],
+    [4.6, 830, 1320],
+    [5.4, 640, 900],
+    [6.3, 1420, 2380], [8, 1420, 2380],
+  ],
+  amount: [[0, 0.2], [2.9, 0.2], [4.1, 1], [8, 1]],
+};
+let simTime = 0;        // seconds into the take
+let renderAmount = 0;   // slider value during the take
+let takeCursor = null;  // comp coords during the take
 
 // ---------- peeping critter ----------
 // If nobody activates the copy, a little guy peeps out of a hole on the bottom
@@ -228,13 +261,89 @@ function setup() {
     hovered = true;
     simulateCoins(FREEZE_T);
   }
+
+  if (RENDER) {
+    noLoop();
+    document.querySelector('.amount').style.display = 'none';
+    window.sketchReady = () => fontReady;
+    window.renderInfo = {
+      fps: RENDER_FPS,
+      frames: Math.round(TAKE.duration * RENDER_FPS),
+      width: Math.round(RENDER_W * RENDER_D),
+      height: Math.round(RENDER_H * RENDER_D),
+    };
+    // Frames must be asked for in order from 0: springs and coins carry state.
+    window.renderFrame = (n) => {
+      if (n === 0) {
+        randomSeed(RENDER_SEED);
+      }
+      simTime = n / RENDER_FPS;
+      redraw();
+      const px = takeCursor && [
+        (takeCursor.x * VIEW.s + VIEW.ox) * RENDER_D,
+        (takeCursor.y * VIEW.s + VIEW.oy) * RENDER_D,
+      ];
+      return { frame: n, t: simTime, hovered, amount: renderAmount, cursor: px };
+    };
+  }
+}
+
+// Value of a key list at time t. smooth: curves through the keys (holds stay
+// still); otherwise ease in-out between keys.
+function keyAt(keys, t, smooth) {
+  const last = keys.length - 1;
+  if (t <= keys[0][0]) {
+    return keys[0].slice(1);
+  }
+  if (t >= keys[last][0]) {
+    return keys[last].slice(1);
+  }
+  let i = 0;
+  while (keys[i + 1][0] < t) {
+    i++;
+  }
+  const a = keys[i];
+  const b = keys[i + 1];
+  const span = b[0] - a[0];
+  const u = (t - a[0]) / span;
+  if (!smooth) {
+    const e = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+    return a.slice(1).map((v, k) => lerp(v, b[k + 1], e));
+  }
+  // Cubic Hermite with Catmull-Rom tangents, zero at holds and the ends.
+  const same = (p, q) => p.slice(1).every((v, k) => v === q[k + 1]);
+  const tangent = (j) => {
+    const p = keys[j];
+    if (j === 0 || j === last || same(p, keys[j - 1]) || same(p, keys[j + 1])) {
+      return p.slice(1).map(() => 0);
+    }
+    const dtk = keys[j + 1][0] - keys[j - 1][0];
+    return p.slice(1).map((_, k) => (keys[j + 1][k + 1] - keys[j - 1][k + 1]) / dtk);
+  };
+  const m0 = tangent(i);
+  const m1 = tangent(i + 1);
+  const u2 = u * u;
+  const u3 = u2 * u;
+  return a.slice(1).map((v, k) =>
+    (2 * u3 - 3 * u2 + 1) * v + (u3 - 2 * u2 + u) * span * m0[k] +
+    (-2 * u3 + 3 * u2) * b[k + 1] + (u3 - u2) * span * m1[k]);
+}
+
+function applyTake() {
+  const [cx, cy] = keyAt(TAKE.cursor, simTime, true);
+  takeCursor = { x: cx, y: cy };
+  renderAmount = constrain(keyAt(TAKE.amount, simTime, false)[0], 0, 1);
+  hovered = inHoverZone(cx, cy);
 }
 
 function draw() {
   // Up to 1/20s per frame stays in real time; only a real stall slows things down.
-  const dt = Math.min(deltaTime / 1000, 1 / 20);
+  // Render mode runs on a fixed clock instead.
+  const dt = RENDER ? 1 / RENDER_FPS : Math.min(deltaTime / 1000, 1 / 20);
 
-  if (!touchMode) {
+  if (RENDER) {
+    applyTake();
+  } else if (!touchMode) {
     updateHover();
   }
   if (FREEZE_P !== null) {
@@ -250,7 +359,9 @@ function draw() {
   }
   stepPeep(dt);
 
-  if (params.has('mx')) {
+  if (RENDER) {
+    cursor = takeCursor;
+  } else if (params.has('mx')) {
     cursor = { x: parseFloat(params.get('mx')), y: parseFloat(params.get('my')) };
   } else if (mouseSeen && !touchMode) {
     cursor = { x: (mouseX - VIEW.ox) / VIEW.s, y: (mouseY - VIEW.oy) / VIEW.s };
@@ -511,12 +622,14 @@ function drawCritter() {
 // ---------- hover + springs ----------
 
 function updateHover() {
+  hovered = inHoverZone((mouseX - VIEW.ox) / VIEW.s, (mouseY - VIEW.oy) / VIEW.s);
+}
+
+// Comp coords inside the hover zone (padded more on the way out).
+function inHoverZone(mx, my) {
   const pad = hovered ? EXIT_PAD : ENTER_PAD;
-  const mx = (mouseX - VIEW.ox) / VIEW.s;
-  const my = (mouseY - VIEW.oy) / VIEW.s;
-  const inside = mx > ZONE.x0 - pad && mx < ZONE.x1 + pad &&
+  return mx > ZONE.x0 - pad && mx < ZONE.x1 + pad &&
     my > ZONE.y0 - pad && my < ZONE.y1 + pad;
-  hovered = inside;
 }
 
 function stepSprings(dt) {
@@ -689,7 +802,7 @@ function drawLine(L, pRaw, i, dt) {
     const lx = (gl.gx - wd.cx) * k;
     const sx = x + lx * Math.cos(rot);
     const phase = i * 1.9 + j * 1.1;
-    const wt = (millis() / 1000) * TWO_PI;
+    const wt = (RENDER ? simTime : millis() / 1000) * TWO_PI;
     const wob = Math.sin(wt / (WOBBLE_PERIOD * (1 + 0.13 * ((i + j) % 3))) + phase);
     const sy = y + lx * Math.sin(rot) + WOBBLE_BOB * Math.sin(wt / (WOBBLE_PERIOD * 0.8) + phase * 1.7);
     const st = letterState[i][j];
@@ -837,7 +950,7 @@ function stepCoins(dt) {
     coins = coins.filter((c) => c.age > 0);
   }
   const amountEl = document.getElementById('amount');
-  const amount = amountEl ? parseFloat(amountEl.value) : 0;
+  const amount = RENDER ? renderAmount : (amountEl ? parseFloat(amountEl.value) : 0);
   const target = lerp(COINS_MIN, COINS_MAX, amount);
   if (throwing && !wasRaining) {
     // Opening burst: a handful chucked up together.
@@ -1143,13 +1256,15 @@ function convexHull(points) {
 // ---------- layout ----------
 
 function fitCanvas() {
-  resizeCanvas(windowWidth, windowHeight);
-  pixelDensity(Math.min(window.devicePixelRatio || 1, 2));
+  const cw = RENDER ? RENDER_W : windowWidth;
+  const ch = RENDER ? RENDER_H : windowHeight;
+  resizeCanvas(cw, ch);
+  pixelDensity(RENDER ? RENDER_D : Math.min(window.devicePixelRatio || 1, 2));
   ctx = drawingContext;
-  const s = Math.min(windowWidth / W, windowHeight / H);
+  const s = Math.min(cw / W, ch / H);
   VIEW.s = s;
-  VIEW.ox = (windowWidth - W * s) / 2;
-  VIEW.oy = (windowHeight - H * s) / 2;
+  VIEW.ox = (cw - W * s) / 2;
+  VIEW.oy = (ch - H * s) / 2;
   VIEW.l = -VIEW.ox / s;
   VIEW.r = W + VIEW.ox / s;
   VIEW.t = -VIEW.oy / s;
@@ -1157,5 +1272,8 @@ function fitCanvas() {
 }
 
 function windowResized() {
+  if (RENDER) {
+    return;
+  }
   fitCanvas();
 }

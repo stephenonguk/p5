@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>Bills Bills Bills</title>
+  <style>
+    @font-face {
+      font-family: "InterV";
+      src: url("../fonts/InterVariable.ttf") format("truetype");
+      font-weight: 100 900;
+      font-display: block;
+    }
+    @font-face {
+      font-family: "Pirata";
+      src: url("../fonts/PirataOne-Regular.ttf") format("truetype");
+      font-display: block;
+    }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #E4F222; }
+    body { display: grid; place-items: center; height: 100dvh; }
+    canvas { display: block; touch-action: none; }
+
+    /* Coin amount slider: 💸 (fewest coins) to 🤑 (most). Sits straight on
+       the page colour; the knob is filled with it too. */
+    body { --bg: #E4F222; }
+    .amount {
+      position: fixed; left: 50%; bottom: max(24px, 5vh); transform: translateX(-50%);
+      display: flex; align-items: center; gap: 0.22em;
+      font: 500 clamp(30px, 7vw, 64px)/1 "InterV", system-ui, sans-serif; color: #000;
+      user-select: none; -webkit-user-select: none;
+    }
+    .amount span { padding-bottom: 0.04em; }
+    .amount .emoji { font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; font-size: 1.25em; padding: 0; }
+    .amount input {
+      -webkit-appearance: none; appearance: none; margin: 0; background: transparent;
+      font-size: inherit; padding: 0;
+      width: 7.2em; height: 1.04em; cursor: pointer; touch-action: none;
+    }
+    .amount input:focus { outline: none; }
+    .amount input::-webkit-slider-runnable-track {
+      height: 0.27em; background: #000; border-radius: 0.135em;
+    }
+    .amount input::-moz-range-track {
+      height: 0.27em; background: #000; border-radius: 0.135em;
+    }
+    .amount input::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none; box-sizing: border-box;
+      width: 1.04em; height: 1.04em; margin-top: -0.385em; border-radius: 50%;
+      background: var(--bg); border: 0.11em solid #000;
+    }
+    .amount input::-moz-range-thumb {
+      box-sizing: border-box; width: 1.04em; height: 1.04em; border-radius: 50%;
+      background: var(--bg); border: 0.11em solid #000;
+    }
+    .amount input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 0.08em #fff; }
+  </style>
+</head>
+<body>
+  <label class="amount">
+    <span class="emoji" aria-hidden="true">💸</span>
+    <input id="amount" type="range" min="0" max="1" step="0.01" value="0" aria-label="How many coins">
+    <span class="emoji" aria-hidden="true">🤑</span>
+  </label>
+  <script src="https://cdn.jsdelivr.net/npm/p5@1.11.10/lib/p5.min.js"></script>
+  <script src="sketch.js?v=33"></script>
+</body>
+</html>

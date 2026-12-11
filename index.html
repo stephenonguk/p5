@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
-  <title>Bills Bills Bills</title>
+  <title>Stephen's Playground</title>
   <style>
     @font-face {
       font-family: "InterV";
@@ -12,57 +12,324 @@
       font-weight: 100 900;
       font-display: block;
     }
-    @font-face {
-      font-family: "Pirata";
-      src: url("fonts/PirataOne-Regular.ttf") format("truetype");
-      font-display: block;
-    }
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #E4F222; }
-    body { display: grid; place-items: center; height: 100dvh; }
-    canvas { display: block; touch-action: none; }
 
-    /* Coin amount slider: 💸 (fewest coins) to 🤑 (most). Sits straight on
-       the page colour; the knob is filled with it too. */
-    body { --bg: #E4F222; }
-    .amount {
-      position: fixed; left: 50%; bottom: max(24px, 5vh); transform: translateX(-50%);
-      display: flex; align-items: center; gap: 0.22em;
-      font: 500 clamp(30px, 7vw, 64px)/1 "InterV", system-ui, sans-serif; color: #000;
-      user-select: none; -webkit-user-select: none;
+    /* One extrusion direction for the whole site, the same as the type and
+       coins in Bills: down and to the left. */
+    :root {
+      --paper: #F2F5F9;
+      --ink: #000;
+      --yellow: #E4F222;
+      --line: 4px;
+      --ex-x: -7px;
+      --ex-y: 4px;
+      --out: cubic-bezier(0.16, 1, 0.3, 1); /* expo out */
+      --gap: clamp(14px, 2.4vw, 28px);
     }
-    .amount span { padding-bottom: 0.04em; }
-    .amount .emoji { font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; font-size: 1.25em; padding: 0; }
-    .amount input {
-      -webkit-appearance: none; appearance: none; margin: 0; background: transparent;
-      font-size: inherit; padding: 0;
-      width: 7.2em; height: 1.04em; cursor: pointer; touch-action: none;
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      background: var(--paper);
+      color: var(--ink);
+      font: 500 16px/1.3 "InterV", system-ui, sans-serif;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      height: 100dvh;
+      padding: var(--gap) var(--gap) calc(var(--gap) + env(safe-area-inset-bottom)) calc(var(--gap) + 7px);
+      gap: var(--gap);
+      overflow: hidden;
     }
-    .amount input:focus { outline: none; }
-    .amount input::-webkit-slider-runnable-track {
-      height: 0.27em; background: #000; border-radius: 0.135em;
+    button, a { font: inherit; color: inherit; }
+
+    /* ---------- header ---------- */
+    header {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
     }
-    .amount input::-moz-range-track {
-      height: 0.27em; background: #000; border-radius: 0.135em;
+    .wordmark {
+      margin: 0;
+      font-weight: 850;
+      font-size: clamp(24px, 3.2vw, 40px);
+      letter-spacing: -0.03em;
+      line-height: 1;
+      color: var(--yellow);
+      -webkit-text-stroke: 0.16em var(--ink);
+      paint-order: stroke fill;
+      text-shadow:
+        -0.025em 0.014em 0 var(--ink), -0.05em 0.028em 0 var(--ink), -0.075em 0.042em 0 var(--ink),
+        -0.1em 0.056em 0 var(--ink), -0.125em 0.07em 0 var(--ink), -0.15em 0.084em 0 var(--ink);
+      white-space: nowrap;
+      user-select: none;
     }
-    .amount input::-webkit-slider-thumb {
-      -webkit-appearance: none; appearance: none; box-sizing: border-box;
-      width: 1.04em; height: 1.04em; margin-top: -0.385em; border-radius: 50%;
-      background: var(--bg); border: 0.11em solid #000;
+    .wordmark span { color: #fff; }
+    .tools { display: flex; align-items: center; gap: 10px; }
+    .count {
+      font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 0.02em;
+      margin-right: 6px; white-space: nowrap;
     }
-    .amount input::-moz-range-thumb {
-      box-sizing: border-box; width: 1.04em; height: 1.04em; border-radius: 50%;
-      background: var(--bg); border: 0.11em solid #000;
+    .count b { font-weight: 850; }
+
+    /* Chunky outlined buttons that sit on their own extrusion and press into it. */
+    .btn {
+      appearance: none; cursor: pointer;
+      display: inline-grid; place-items: center;
+      height: 44px; min-width: 44px; padding: 0 14px;
+      border: var(--line) solid var(--ink); border-radius: 999px;
+      background: #fff;
+      font-weight: 800; font-size: 15px; text-decoration: none;
+      box-shadow: var(--ex-x) var(--ex-y) 0 var(--ink);
+      transition: transform 0.25s var(--out), box-shadow 0.25s var(--out), background 0.15s;
+      -webkit-tap-highlight-color: transparent;
     }
-    .amount input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 0.08em #fff; }
+    .btn:hover { transform: translate(1px, -1px); box-shadow: calc(var(--ex-x) - 1px) calc(var(--ex-y) + 1px) 0 var(--ink); }
+    .btn:active { transform: translate(var(--ex-x), var(--ex-y)); box-shadow: 0 0 0 var(--ink); transition-duration: 0.05s; }
+    .btn:focus-visible { outline: 3px solid var(--yellow); outline-offset: 3px; }
+    .btn svg { width: 20px; height: 20px; display: block; }
+    .btn.icon { padding: 0; }
+
+    /* ---------- stage ---------- */
+    .stage {
+      position: relative; min-height: 0;
+      border: var(--line) solid var(--ink);
+      border-radius: 28px;
+      background: var(--ink);
+      box-shadow: calc(var(--ex-x) * 1.6) calc(var(--ex-y) * 1.6) 0 var(--ink);
+      overflow: hidden;
+      isolation: isolate;
+    }
+    .stage iframe {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      border: 0; display: block; background: var(--bg, #fff);
+      will-change: transform;
+    }
+    .stage .enter { animation: slide-in 0.9s var(--out) both; }
+    .stage .leave { animation: slide-out 0.9s var(--out) both; pointer-events: none; }
+    .stage.back .enter { animation-name: slide-in-back; }
+    .stage.back .leave { animation-name: slide-out-back; }
+    @keyframes slide-in { from { transform: translateX(100%); } }
+    @keyframes slide-out { to { transform: translateX(-35%); filter: brightness(0.6); } }
+    @keyframes slide-in-back { from { transform: translateX(-100%); } }
+    @keyframes slide-out-back { to { transform: translateX(35%); filter: brightness(0.6); } }
+
+    /* ---------- footer ---------- */
+    footer {
+      display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 12px 24px;
+    }
+    .info { min-width: 0; overflow: hidden; }
+    .title {
+      margin: 0; font-weight: 850; letter-spacing: -0.035em; line-height: 1;
+      font-size: clamp(30px, 4.4vw, 60px);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      padding-bottom: 0.08em;
+    }
+    .how {
+      margin: 8px 0 0; display: flex; align-items: center; gap: 8px;
+      font-weight: 600; font-size: 15px; opacity: 0.7; white-space: nowrap;
+      overflow: hidden; text-overflow: ellipsis;
+    }
+    .how svg { flex: none; width: 18px; height: 18px; }
+    .rise { animation: rise 0.7s var(--out) both; }
+    .how.rise { animation-delay: 0.06s; }
+    @keyframes rise { from { transform: translateY(70%); opacity: 0; } }
+
+    .reel { display: flex; align-items: center; gap: 12px; }
+    .tabs {
+      display: flex; gap: 10px; list-style: none; margin: 0; padding: 4px 0 8px 8px;
+      overflow-x: auto; scrollbar-width: none;
+    }
+    .tabs::-webkit-scrollbar { display: none; }
+    .tab { position: relative; }
+    .tab .btn { min-width: 52px; font-variant-numeric: tabular-nums; }
+    .tab .btn[aria-selected="true"] { background: var(--yellow); }
+    .tab .label {
+      position: absolute; bottom: calc(100% + 12px); left: 50%; translate: -50% 6px;
+      background: var(--ink); color: #fff; border-radius: 8px;
+      padding: 6px 10px; font-size: 13px; font-weight: 700; white-space: nowrap;
+      opacity: 0; pointer-events: none;
+      transition: opacity 0.15s, translate 0.35s var(--out);
+    }
+    .tab:hover .label { opacity: 1; translate: -50% 0; }
+    .keys { font-size: 13px; font-weight: 600; opacity: 0.55; white-space: nowrap; }
+    kbd {
+      font: 700 12px/1 "InterV", sans-serif; border: 2px solid currentColor; border-radius: 5px;
+      padding: 2px 5px; margin: 0 1px;
+    }
+
+    @media (max-width: 720px) {
+      :root { --ex-x: -5px; --ex-y: 3px; --line: 3px; }
+      .keys, .tools .optional { display: none; }
+      .wordmark { font-size: 22px; }
+      .count { margin-right: 0; font-size: 14px; }
+      footer { grid-template-columns: 1fr; }
+      .reel { justify-content: space-between; }
+      .tabs { flex: 1; }
+      .stage { border-radius: 20px; }
+      .btn { height: 40px; min-width: 40px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .stage .enter, .stage .leave, .rise { animation-duration: 0.01s; }
+    }
   </style>
 </head>
 <body>
-  <label class="amount">
-    <span class="emoji" aria-hidden="true">💸</span>
-    <input id="amount" type="range" min="0" max="1" step="0.01" value="0" aria-label="How many coins">
-    <span class="emoji" aria-hidden="true">🤑</span>
-  </label>
-  <script src="https://cdn.jsdelivr.net/npm/p5@1.11.10/lib/p5.min.js"></script>
-  <script src="sketch.js?v=33"></script>
+  <header>
+    <h1 class="wordmark">Stephen's <span>Playground</span></h1>
+    <div class="tools">
+      <span class="count" aria-live="polite"><b id="num">01</b> / <span id="total">01</span></span>
+      <a class="btn icon optional" id="open" href="#" target="_blank" rel="noopener" title="Open on its own" aria-label="Open on its own">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+      </a>
+      <button class="btn icon" id="full" title="Full screen" aria-label="Full screen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="stage" id="stage" aria-live="polite"></main>
+
+  <footer>
+    <div class="info">
+      <h2 class="title" id="title"></h2>
+      <p class="how" id="how"></p>
+    </div>
+    <div class="reel">
+      <span class="keys"><kbd>←</kbd> <kbd>→</kbd></span>
+      <button class="btn icon" id="prev" aria-label="Previous demo">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <ol class="tabs" id="tabs" role="tablist" aria-label="Demos"></ol>
+      <button class="btn icon" id="next" aria-label="Next demo">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+    </div>
+  </footer>
+
+  <script>
+    // The demos, in order. Each is its own page in its own folder, shown in an
+    // iframe, so every sketch keeps its own p5 instance and globals.
+    // bg: the demo's resting colour, shown while it loads.
+    const DEMOS = [
+      {
+        slug: 'bills',
+        title: 'Bills Bills Bills',
+        how: 'Hover the words. Slide 💸 to 🤑 for more coins.',
+        src: 'bills/',
+        bg: '#E4F222',
+      },
+      {
+        slug: 'springs',
+        title: 'Springy Grid',
+        how: 'Move through the dots. Click to shove them.',
+        src: 'springs/',
+        bg: '#F2F5F9',
+      },
+      {
+        slug: 'confetti',
+        title: 'Confetti Cannon',
+        how: 'Click and hold to fire.',
+        src: 'confetti/',
+        bg: '#B196F8',
+      },
+    ];
+
+    const stage = document.getElementById('stage');
+    const tabs = document.getElementById('tabs');
+    const pad = (n) => String(n + 1).padStart(2, '0');
+    let current = -1;
+
+    document.getElementById('total').textContent = pad(DEMOS.length - 1);
+    DEMOS.forEach((d, i) => {
+      const li = document.createElement('li');
+      li.className = 'tab';
+      li.innerHTML = `<button class="btn" role="tab" aria-selected="false" aria-label="${d.title}">${pad(i)}</button><span class="label" aria-hidden="true">${d.title}</span>`;
+      li.querySelector('button').addEventListener('click', () => go(i));
+      tabs.appendChild(li);
+    });
+
+    function retrigger(el, text) {
+      el.textContent = text;
+      el.classList.remove('rise');
+      void el.offsetWidth;
+      el.classList.add('rise');
+    }
+
+    function go(i, dir) {
+      i = (i + DEMOS.length) % DEMOS.length;
+      if (i === current) {
+        return;
+      }
+      const back = dir === undefined ? i < current : dir < 0;
+      const d = DEMOS[i];
+      const first = current === -1;
+      current = i;
+
+      // Slide the new demo in over the old one, then drop the old one so only
+      // one sketch is ever running.
+      stage.classList.toggle('back', back);
+      const old = stage.querySelector('iframe:not(.leave)');
+      const frame = document.createElement('iframe');
+      frame.src = d.src;
+      frame.title = d.title;
+      frame.style.setProperty('--bg', d.bg);
+      frame.setAttribute('allow', 'fullscreen');
+      frame.addEventListener('load', () => {
+        // Same origin: keep the arrow keys working after a click into the demo.
+        try {
+          frame.contentWindow.addEventListener('keydown', onKey);
+        } catch (e) {}
+      });
+      if (!first) {
+        frame.className = 'enter';
+      }
+      stage.appendChild(frame);
+      if (old) {
+        old.className = 'leave';
+        setTimeout(() => old.remove(), 900);
+      }
+
+      retrigger(document.getElementById('title'), d.title);
+      retrigger(document.getElementById('how'), d.how);
+      document.getElementById('num').textContent = pad(i);
+      document.getElementById('open').href = d.src;
+      tabs.querySelectorAll('[role="tab"]').forEach((b, n) => b.setAttribute('aria-selected', n === i));
+      tabs.children[i].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: first ? 'auto' : 'smooth' });
+      history.replaceState(null, '', `#${d.slug}`);
+    }
+
+    function onKey(e) {
+      if (e.target.closest && e.target.closest('input, textarea')) {
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        go(current + 1, 1);
+      } else if (e.key === 'ArrowLeft') {
+        go(current - 1, -1);
+      } else if (/^[1-9]$/.test(e.key) && DEMOS[e.key - 1]) {
+        go(e.key - 1);
+      } else if (e.key === 'f') {
+        toggleFull();
+      }
+    }
+
+    function toggleFull() {
+      if (document.fullscreenElement) {
+        document.exitFullscreen();
+      } else {
+        stage.requestFullscreen && stage.requestFullscreen();
+      }
+    }
+
+    document.getElementById('prev').addEventListener('click', () => go(current - 1, -1));
+    document.getElementById('next').addEventListener('click', () => go(current + 1, 1));
+    document.getElementById('full').addEventListener('click', toggleFull);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('hashchange', () => {
+      const i = DEMOS.findIndex((d) => `#${d.slug}` === location.hash);
+      if (i >= 0) {
+        go(i);
+      }
+    });
+
+    const start = DEMOS.findIndex((d) => `#${d.slug}` === location.hash);
+    go(Math.max(start, 0));
+  </script>
 </body>
 </html>

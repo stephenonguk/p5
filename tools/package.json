@@ -1,0 +1,7 @@
+{
+  "name": "p5-render",
+  "private": true,
+  "type": "module",
+  "scripts": { "render": "node render.mjs" },
+  "dependencies": { "puppeteer-core": "^24.0.0" }
+}
