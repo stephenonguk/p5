@@ -37,7 +37,9 @@ const DAMP = 4.2;       // still a little overshoot, but it settles
 const PUSH_R = 190;     // logo's reach, px (past the clearing, so dots ease aside first)
 const PUSH = 2300;      // logo's push
 const WAKE = 1.2;       // extra push from the logo's speed
-const WAVE = 4200;      // click shockwave strength
+const WAVE = 9000;      // click shockwave strength
+const WAVE_REACH = 1800; // px the shockwave travels before it's spent
+const WAVE_SLACK = 1.3; // extra leash a shockwave gives, in grid gaps
 const MAX_SHIFT = 0.62; // furthest a dot strays from home, in grid gaps
 
 // Logo
@@ -223,9 +225,12 @@ function stepDots(dt) {
       const wx = d.hx - w.x;
       const wy = d.hy - w.y;
       const wd = Math.hypot(wx, wy) || 1;
-      const band = 1 - Math.abs(wd - w.r) / 70;
+      const band = 1 - Math.abs(wd - w.r) / 90;
       if (band > 0) {
-        const k = band * WAVE * Math.max(0, 1 - w.r / 1100);
+        const fade = Math.max(0, 1 - w.r / WAVE_REACH);
+        const k = band * WAVE * fade;
+        // The wave loosens the leash as it passes, so coins fly out further.
+        d.slack = Math.max(d.slack || 0, band * fade * WAVE_SLACK);
         fx += (wx / wd) * k;
         fy += (wy / wd) * k;
         tw += Math.sign(wx || 1) * (k / PUSH) * 34 * WAVE_SPIN;
@@ -254,7 +259,9 @@ function stepDots(dt) {
     const ux = d.x - d.hx;
     const uy = d.y - d.hy;
     const u = Math.hypot(ux, uy);
-    const lim = GAP * MAX_SHIFT;
+    // The slack a shockwave gave eases off, reeling the coin back in.
+    d.slack = (d.slack || 0) * Math.exp(-2.2 * dt);
+    const lim = GAP * (MAX_SHIFT + d.slack);
     if (u > lim) {
       // Eased back rather than snapped, so dots the logo shoved don't pop.
       const to = lim + (u - lim) * 0.7;
