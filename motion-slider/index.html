@@ -8,8 +8,8 @@
   <link rel="icon" href="glyph.svg">
   <link rel="preload" href="lausanne-400.woff2" as="font" type="font/woff2" crossorigin>
   <style>
-    /* Ramp Brand Library (deck templates): TWK Lausanne 400, white page,
-       near-black type, hushed type at 50%, warm gray-1 panels. */
+    /* Ramp brand, as on ramp.com: Lausanne 400 on white, near-black type,
+       hushed type at 60%, warm grey panels, 1px hairline progress lines. */
     @font-face {
       font-family: "Lausanne";
       src: local("TWK Lausanne"), local("TWKLausanne-400"), url("lausanne-400.woff2") format("woff2");
@@ -18,13 +18,13 @@
     }
     :root {
       --type: #0c0a08;
-      --hushed: #0c0a0880;
-      --gray-1: #f3f0ea;
-      --solar: #e4f222;
-      --knob: 28px;
-      --gap: 4px;
+      --hushed: #0c0a0899;
+      --gray-light: #f4f2f0;
+      --gray-medium: #d2cecb;
+      --knob: 20px;
+      --gap: 12px;
       --white: #ffffff;
-      --radius: 10.667px;
+      --radius: 10px;
       --pad: 32px;
       --segments: 4;
     }
@@ -41,16 +41,16 @@
       min-height: 100%;
     }
 
-    header { padding: var(--pad) var(--pad) 0; }
+    header { padding: calc(var(--pad) + 16px) var(--pad) 0; text-align: center; }
     h1 {
       margin: 0;
       font-weight: 400;
       font-size: 40px;
-      line-height: 44px;
-      letter-spacing: -0.48px;
+      line-height: 42px;
+      letter-spacing: -0.005em;
     }
     .sub {
-      margin: 8px 0 0;
+      margin: 12px 0 0;
       font-size: 20px;
       line-height: 26px;
       letter-spacing: -0.2px;
@@ -75,7 +75,7 @@
       aspect-ratio: 16 / 9;
       border-radius: var(--radius);
       overflow: hidden;
-      background: var(--gray-1);
+      background: var(--gray-light);
     }
     .stage video {
       position: absolute;
@@ -90,7 +90,7 @@
       display: flex;
       justify-content: space-between;
       align-items: baseline;
-      margin-top: 14px;
+      margin-top: 16px;
       font-size: 16px;
       line-height: 20px;
       letter-spacing: -0.16px;
@@ -117,15 +117,14 @@
     .segs {
       position: absolute;
       left: calc(var(--knob) / 2); right: calc(var(--knob) / 2); top: 50%;
-      height: 6px;
+      height: 1px;
       transform: translateY(-50%);
       display: grid;
       grid-template-columns: repeat(var(--segments), 1fr);
       gap: var(--gap);
     }
     .seg {
-      border-radius: 999px;
-      background: var(--gray-1);
+      background: var(--gray-medium);
       overflow: hidden;
       position: relative;
     }
@@ -144,28 +143,28 @@
       height: var(--knob);
       margin: calc(var(--knob) / -2) 0 0 calc(var(--knob) / -2);
       border-radius: 999px;
-      background: var(--solar);
-      border: 1.5px solid var(--type);
-      box-shadow: 0 1px 2px #0c0a0814, 0 4px 12px #0c0a0814;
+      background: var(--white);
+      border: 1px solid var(--type);
+      box-shadow: 0 1px 2px #0c0a0814;
       transition: transform .15s;
     }
     .track:active .thumb, .track.drag .thumb { transform: scale(1.12); }
     .track:focus-visible { outline: none; }
-    .track:focus-visible .thumb { box-shadow: 0 0 0 4px var(--gray-1), 0 0 0 5.5px var(--type); }
+    .track:focus-visible .thumb { box-shadow: 0 0 0 4px var(--gray-light), 0 0 0 5px var(--type); }
     .labels {
       display: grid;
       grid-template-columns: repeat(var(--segments), 1fr);
       gap: var(--gap);
-      margin-top: 12px;
+      margin-top: 14px;
       padding: 0 calc(var(--knob) / 2);
-      font-size: 13px;
-      line-height: 16px;
+      font-size: 14px;
+      line-height: 18px;
       color: var(--hushed);
     }
     .labels button {
       all: unset;
       cursor: pointer;
-      text-align: center;
+      text-align: left;
       transition: color .2s;
     }
     .labels button[aria-current="true"] { color: var(--type); }
@@ -180,7 +179,7 @@
       width: 28px;
       height: 28px;
       border-radius: 999px;
-      background: var(--gray-1);
+      background: var(--gray-light);
       display: grid;
       place-items: center;
       padding: 0 1px 2px 0;
@@ -197,7 +196,8 @@
       h1 { font-size: 28px; line-height: 32px; }
       .sub, .ends { font-size: 16px; line-height: 20px; }
       .stage-wrap { width: 100%; }
-      .labels { font-size: 11px; }
+      .labels { font-size: 12px; line-height: 15px; }
+      :root { --gap: 8px; }
     }
   </style>
 </head>
