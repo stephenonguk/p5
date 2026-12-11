@@ -4,14 +4,26 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>confetti</title>
+  <title>Coin Cannon</title>
   <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; }
+    @font-face {
+      font-family: "Pirata";
+      src: url("../fonts/PirataOne-Regular.ttf") format("truetype");
+      font-display: block;
+    }
+    @font-face {
+      font-family: "InterV";
+      src: url("../fonts/InterVariable.ttf") format("truetype");
+      font-weight: 100 900;
+      font-display: block;
+    }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; }
     canvas { display: block; touch-action: none; }
   </style>
 </head>
 <body>
   <script src="https://cdn.jsdelivr.net/npm/p5@1.11.10/lib/p5.min.js"></script>
+  <script src="../lib/coin.js"></script>
   <script src="sketch.js"></script>
 </body>
 </html>
