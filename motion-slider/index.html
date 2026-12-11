@@ -20,6 +20,9 @@
       --type: #0c0a08;
       --hushed: #0c0a0880;
       --gray-1: #f3f0ea;
+      --solar: #e4f222;
+      --knob: 28px;
+      --gap: 4px;
       --white: #ffffff;
       --radius: 10.667px;
       --pad: 32px;
@@ -96,6 +99,7 @@
 
     /* Slider */
     .ends {
+      padding: 0 calc(var(--knob) / 2);
       display: flex;
       justify-content: space-between;
       font-size: 20px;
@@ -112,12 +116,12 @@
     }
     .segs {
       position: absolute;
-      left: 0; right: 0; top: 50%;
+      left: calc(var(--knob) / 2); right: calc(var(--knob) / 2); top: 50%;
       height: 6px;
       transform: translateY(-50%);
       display: grid;
       grid-template-columns: repeat(var(--segments), 1fr);
-      gap: 4px;
+      gap: var(--gap);
     }
     .seg {
       border-radius: 999px;
@@ -136,11 +140,11 @@
       position: absolute;
       top: 50%;
       left: 0;
-      width: 28px;
-      height: 28px;
-      margin: -14px 0 0 -14px;
+      width: var(--knob);
+      height: var(--knob);
+      margin: calc(var(--knob) / -2) 0 0 calc(var(--knob) / -2);
       border-radius: 999px;
-      background: var(--white);
+      background: var(--solar);
       border: 1.5px solid var(--type);
       box-shadow: 0 1px 2px #0c0a0814, 0 4px 12px #0c0a0814;
       transition: transform .15s;
@@ -151,8 +155,9 @@
     .labels {
       display: grid;
       grid-template-columns: repeat(var(--segments), 1fr);
-      gap: 4px;
+      gap: var(--gap);
       margin-top: 12px;
+      padding: 0 calc(var(--knob) / 2);
       font-size: 13px;
       line-height: 16px;
       color: var(--hushed);
@@ -275,8 +280,29 @@
     let value = centre(0);
     let shown = -1;
 
+    // Where value sits on the line in px, counting the gaps between
+    // segments, so the thumb always lands on the end of the fill.
+    function lineGeom() {
+      const r = segs.getBoundingClientRect();
+      const gap = parseFloat(getComputedStyle(segs).columnGap) || 0;
+      const segW = (r.width - gap * (N - 1)) / N;
+      return { r, gap, segW, off: r.left - track.getBoundingClientRect().left };
+    }
+    function valueToX(v) {
+      const { gap, segW, off } = lineGeom();
+      const i = Math.min(N - 1, Math.floor(v * N));
+      return off + i * (segW + gap) + (v * N - i) * segW;
+    }
+    function xToValue(clientX) {
+      const { r, gap, segW } = lineGeom();
+      const x = clientX - r.left;
+      const i = Math.min(N - 1, Math.max(0, Math.floor(x / (segW + gap))));
+      const within = Math.min(1, Math.max(0, (x - i * (segW + gap)) / segW));
+      return Math.min(1, Math.max(0, (i + within) / N));
+    }
+
     function render() {
-      thumb.style.left = `${value * 100}%`;
+      thumb.style.left = `${valueToX(value)}px`;
       track.setAttribute('aria-valuenow', Math.round(value * 100));
       // Fill each segment up to the thumb.
       fills.forEach((f, i) => {
@@ -309,10 +335,7 @@
     }
 
     // Dragging
-    const at = (e) => {
-      const r = track.getBoundingClientRect();
-      return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-    };
+    const at = (e) => xToValue(e.clientX);
     let anim = null;
     track.addEventListener('pointerdown', (e) => {
       cancelAnimationFrame(anim);
@@ -358,6 +381,7 @@
       anim = requestAnimationFrame(step);
     }
 
+    addEventListener('resize', render);
     render();
   </script>
 </body>
