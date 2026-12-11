@@ -3,7 +3,8 @@
 // logo (flat black) chases the cursor on its own loose spring and ploughs
 // through the dots; a click sends a shockwave out from the logo. Dots never
 // stretch and are drawn one at a time, body then face, so the 3D holds up
-// even when they crowd.
+// even when they crowd. The logo is solid: dots collide with its actual
+// shape (a distance map built at load) and never sit on top of it.
 
 const INK = '#000';
 const YELLOW = '#E4F222';
@@ -17,7 +18,7 @@ const COUPLE = 190;     // pull towards neighbours' displacement: carries ripple
 const DAMP = 4.2;       // still a little overshoot, but it settles
 const PUSH_R = 170;     // logo's reach, px
 const PUSH = 2300;      // logo's push
-const WAKE = 2.2;       // extra push from the logo's speed
+const WAKE = 1.2;       // extra push from the logo's speed
 const WAVE = 4200;      // click shockwave strength
 const MAX_SHIFT = 0.62; // furthest a dot strays from home, in grid gaps
 
@@ -26,9 +27,17 @@ const LOGO_SIZE = 120;  // px across
 const LOGO_K = 95;      // spring towards the cursor
 const LOGO_DAMP = 0.42; // damping ratio: a little overshoot when you stop
 
-// Ramp symbol (01_RAMP_Essentials/01_Logos/Symbol/IconRamp.svg), 19 x 19 units.
-const RAMP_PATH = 'M18.5447 17.2183V17.2887L8.44458 17.2923V17.2183C9.90099 16.3839 10.9063 15.534 11.8109 14.6459H15.9582L18.5447 17.2183ZM16.0422 3.87542L13.4821 1.32812H13.4077C13.4077 1.32812 13.4509 6.07536 9.15239 10.3929C4.9463 14.6185 0 14.628 0 14.628V14.702L2.60811 17.2935C2.60811 17.2935 7.48243 17.3424 11.7881 13.0583C16.0782 8.78857 16.0422 3.87542 16.0422 3.87542Z';
+// The Ramp symbol's path comes from lib/ramp.js (RAMP_PATH, 19 x 19 units).
 let logoPath;
+
+// Distance map of the logo, in logo units (19 x 19 box), for collisions.
+// Positive outside the shape, negative inside.
+const FIELD_PAD = 4.5;   // units of margin round the 19 x 19 box
+const FIELD_N = 110;     // samples per side
+let field = null;
+// A dot's footprint: face plus its body offset down-left, as one circle.
+const DOT_OFF = { x: -2, y: 1.25 };
+const DOT_CLEAR = R + 1.5 + 2.4 + 2; // px: face, stroke, half the body offset, a hair of air
 
 let dots = [];
 let cols = 0;
@@ -39,6 +48,7 @@ const logo = { x: 0, y: 0, vx: 0, vy: 0, rot: 0 };
 function setup() {
   createCanvas(windowWidth, windowHeight);
   logoPath = new Path2D(RAMP_PATH);
+  field = buildField();
   logo.x = width / 2;
   logo.y = height / 2;
   build();
@@ -78,6 +88,115 @@ function stepLogo(dt) {
   logo.y += logo.vy * dt;
   // Leans a little into the turn.
   logo.rot += (constrain(logo.vx / 3000, -0.35, 0.35) - logo.rot) * Math.min(1, dt * 10);
+}
+
+// Rasterise the logo and measure, for every sample, the distance to the edge.
+function buildField() {
+  const N = FIELD_N;
+  const span = 19 + 2 * FIELD_PAD;
+  const cell = span / N;
+  const cv = document.createElement('canvas');
+  cv.width = N;
+  cv.height = N;
+  const g = cv.getContext('2d');
+  g.scale(1 / cell, 1 / cell);
+  g.translate(FIELD_PAD, FIELD_PAD);
+  g.fill(logoPath);
+  const px = g.getImageData(0, 0, N, N).data;
+  const inside = new Uint8Array(N * N);
+  for (let i = 0; i < N * N; i++) {
+    inside[i] = px[i * 4 + 3] > 127 ? 1 : 0;
+  }
+  // Edge samples: inside ones touching outside.
+  const edge = [];
+  for (let y = 1; y < N - 1; y++) {
+    for (let x = 1; x < N - 1; x++) {
+      const i = y * N + x;
+      if (inside[i] && (!inside[i - 1] || !inside[i + 1] || !inside[i - N] || !inside[i + N])) {
+        edge.push(x, y);
+      }
+    }
+  }
+  const dist = new Float32Array(N * N);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      let best = Infinity;
+      for (let e = 0; e < edge.length; e += 2) {
+        const dx = edge[e] - x;
+        const dy = edge[e + 1] - y;
+        const d = dx * dx + dy * dy;
+        if (d < best) {
+          best = d;
+        }
+      }
+      const d = Math.sqrt(best) * cell;
+      dist[y * N + x] = inside[y * N + x] ? -d : d + cell * 0.5;
+    }
+  }
+  return { dist, N, cell };
+}
+
+// Distance (logo units) from logo-local point (u, v) to the logo, bilinear.
+function fieldAt(u, v) {
+  const { dist, N, cell } = field;
+  const fx = (u + FIELD_PAD) / cell - 0.5;
+  const fy = (v + FIELD_PAD) / cell - 0.5;
+  if (fx < 0 || fy < 0 || fx >= N - 1 || fy >= N - 1) {
+    return Infinity;
+  }
+  const x0 = Math.floor(fx);
+  const y0 = Math.floor(fy);
+  const tx = fx - x0;
+  const ty = fy - y0;
+  const i = y0 * N + x0;
+  const a = dist[i] + (dist[i + 1] - dist[i]) * tx;
+  const b = dist[i + N] + (dist[i + N + 1] - dist[i + N]) * tx;
+  return a + (b - a) * ty;
+}
+
+// Push a dot out of the logo if its footprint would touch it. Returns true if it did.
+function collideLogo(d) {
+  const k = LOGO_SIZE / 19;
+  const cx = d.x + DOT_OFF.x - logo.x;
+  const cy = d.y + DOT_OFF.y - logo.y;
+  if (cx * cx + cy * cy > Math.pow(LOGO_SIZE * 0.75 + DOT_CLEAR, 2)) {
+    return false;
+  }
+  // World to logo units: undo the logo's rotation and scale; its origin is the box centre.
+  const c = Math.cos(-logo.rot);
+  const s = Math.sin(-logo.rot);
+  const u = (cx * c - cy * s) / k + 9.5;
+  const v = (cx * s + cy * c) / k + 9.5;
+  const clear = DOT_CLEAR / k;
+  const D = fieldAt(u, v);
+  if (D >= clear) {
+    return false;
+  }
+  // Out along the distance map's slope.
+  const e = 0.25;
+  let gx = fieldAt(u + e, v) - fieldAt(u - e, v);
+  let gy = fieldAt(u, v + e) - fieldAt(u, v - e);
+  let gl = Math.hypot(gx, gy);
+  if (!isFinite(gl) || gl < 1e-6) {
+    gx = u - 9.5;
+    gy = v - 9.5;
+    gl = Math.hypot(gx, gy) || 1;
+  }
+  gx /= gl;
+  gy /= gl;
+  // Back to world.
+  const nx = gx * Math.cos(logo.rot) - gy * Math.sin(logo.rot);
+  const ny = gx * Math.sin(logo.rot) + gy * Math.cos(logo.rot);
+  const push = (clear - D) * k;
+  d.x += nx * push;
+  d.y += ny * push;
+  // Moving into the logo (relative to it)? Take on its speed along the normal.
+  const rel = (d.vx - logo.vx) * nx + (d.vy - logo.vy) * ny;
+  if (rel < 0) {
+    d.vx -= nx * rel;
+    d.vy -= ny * rel;
+  }
+  return true;
 }
 
 function stepDots(dt) {
@@ -136,20 +255,26 @@ function stepDots(dt) {
     d.vy += d.fy * dt;
     d.x += d.vx * dt;
     d.y += d.vy * dt;
-    // Soft leash: past MAX_SHIFT the dot is held back, so the grid never tangles.
+    // Soft leash: past MAX_SHIFT the dot is eased back, so the grid never tangles.
+    // The logo collision runs after it, so the logo still wins where they touch.
     const ux = d.x - d.hx;
     const uy = d.y - d.hy;
     const u = Math.hypot(ux, uy);
     const lim = GAP * MAX_SHIFT;
     if (u > lim) {
-      d.x = d.hx + (ux / u) * lim;
-      d.y = d.hy + (uy / u) * lim;
+      // Eased back rather than snapped, so dots the logo shoved don't pop.
+      const to = lim + (u - lim) * 0.7;
+      d.x = d.hx + (ux / u) * to;
+      d.y = d.hy + (uy / u) * to;
       const out = (d.vx * ux + d.vy * uy) / u;
       if (out > 0) {
         d.vx -= (ux / u) * out;
         d.vy -= (uy / u) * out;
       }
     }
+    // Last word: the logo is solid. A few passes, since one push out of the
+    // notch between the logo's two strokes can land against the other one.
+    for (let n = 0; n < 8 && collideLogo(d); n++) {}
   }
 }
 

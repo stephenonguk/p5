@@ -1,6 +1,7 @@
-// Coin Cannon: receipts float around the page as rigid bodies, knocking into
+// Receipt Blaster: the cursor is the Ramp logo, and it blasts receipts.
+// Receipts float around the page as rigid bodies, knocking into
 // each other and the walls. A receipt's total sets how long it is (1 to 10
-// lines) and how big its coins are. Click one and it bursts into Bills coins,
+// lines) and how many coins it pays out. Click one and it bursts into Bills coins,
 // shoving its neighbours away; a fresh receipt pops in somewhere else.
 // A click on empty space just flicks out a couple of coins.
 
@@ -16,7 +17,7 @@ const RECEIPT_W = 150;
 const LINE_H = 13;           // one item line, at full size
 const TOTAL_RANGE = [4, 150];
 const LINES = [1, 10];
-const COIN_Z = [0.42, 1.1];  // coin size for the smallest and biggest totals
+const COIN_Z = 0.75;         // every coin the same size
 const TEETH = 9;             // zigzag teeth along the torn bottom
 const CRUISE = [45, 85];     // px per second each receipt settles back to
 const BOUNCE = 0.85;         // restitution, receipts and walls
@@ -33,10 +34,20 @@ let rings = [];
 let pending = [];            // respawns waiting: { at, awayFrom }
 let clock = 0;
 
+// The Ramp logo cursor.
+const AIM_SIZE = 64;         // px across
+let aimPath;
+const aim = { shown: false, kick: 0, kv: 0, lean: 0 };
+let blasts = [];             // blast lines: { x, y, born }
+
 function setup() {
   createCanvas(windowWidth, windowHeight);
   document.fonts.load('100px Pirata');
   document.fonts.load('800 20px InterV');
+  aimPath = new Path2D(RAMP_PATH);
+  document.addEventListener('mousemove', () => (aim.shown = true));
+  document.addEventListener('mouseleave', () => (aim.shown = false));
+  window.addEventListener('blur', () => (aim.shown = false));
   const n = receiptCount();
   for (let i = 0; i < n; i++) {
     pending.push({ at: 0.15 + i * 0.18, awayFrom: null });
@@ -371,9 +382,9 @@ function hitReceipt(mx, my) {
 function cashIn(r) {
   receipts = receipts.filter((q) => q !== r);
   const t = totalT(r.total);
-  // Bigger totals: bigger coins, and a few more of them.
+  // Bigger totals pay out more coins.
   const n = Math.round(lerp(8, 18, t));
-  fireCoins(r.x, r.y, n, lerp(0.85, 1.1, t), lerp(COIN_Z[0], COIN_Z[1], t));
+  fireCoins(r.x, r.y, n, lerp(0.85, 1.1, t));
   rings.push({ x: r.x, y: r.y, born: clock, size: Math.max(r.w, r.h) });
   pending.push({ at: clock + RESPAWN_DELAY, awayFrom: { x: r.x, y: r.y } });
   // The blast shoves the neighbours.
@@ -392,8 +403,8 @@ function cashIn(r) {
 
 // ---------- coins ----------
 
-// A burst out of (x, y) in every direction with an upward kick. size: coin z.
-function fireCoins(x, y, n, power, size) {
+// A burst out of (x, y) in every direction with an upward kick.
+function fireCoins(x, y, n, power) {
   for (let i = 0; i < n; i++) {
     const a = random(TWO_PI);
     const v = random(300, 950) * power;
@@ -401,7 +412,7 @@ function fireCoins(x, y, n, power, size) {
       x, y,
       vx: Math.cos(a) * v,
       vy: Math.sin(a) * v - random(450, 850) * power,
-      z: size * random(0.88, 1.1),
+      z: COIN_Z,
       a: random(TWO_PI),
       spin: random([-1, 1]) * random(7, 15),
       tilt: random([-1, 1]) * random(0.35, 0.95),
@@ -429,11 +440,14 @@ function stepCoins(dt) {
 // ---------- loop ----------
 
 function mousePressed() {
+  // Recoil, and blast lines out of the logo.
+  aim.kv += 26;
+  blasts.push({ x: mouseX, y: mouseY, born: clock });
   const r = hitReceipt(mouseX, mouseY);
   if (r) {
     cashIn(r);
   } else {
-    fireCoins(mouseX, mouseY, 2, 0.7, 0.6);
+    fireCoins(mouseX, mouseY, 2, 0.7);
   }
 }
 
@@ -452,7 +466,7 @@ function draw() {
     stepReceipts(dt / 3);
   }
   stepCoins(dt);
-  document.body.style.cursor = hitReceipt(mouseX, mouseY) ? 'pointer' : 'default';
+  stepAim(dt);
 
   background(BG);
   const ctx = drawingContext;
@@ -474,6 +488,64 @@ function draw() {
   }
 
   coins.forEach((c) => Coin.draw(ctx, c, COIN_SCALE));
+  drawBlasts(ctx);
+  drawAim(ctx);
+}
+
+// ---------- the Ramp cursor ----------
+
+function stepAim(dt) {
+  // Recoil on a stiff spring; leans in when it's over a receipt.
+  const K = 420;
+  const C = 2 * 0.45 * Math.sqrt(K);
+  aim.kv += (-K * aim.kick - C * aim.kv) * dt;
+  aim.kick += aim.kv * dt;
+  const over = hitReceipt(mouseX, mouseY) ? 1 : 0;
+  aim.lean += (over - aim.lean) * Math.min(1, dt * 14);
+}
+
+function drawAim(ctx) {
+  if (!aim.shown) {
+    return;
+  }
+  const k = (AIM_SIZE / 19) * (1 + 0.18 * aim.lean - 0.25 * aim.kick);
+  ctx.save();
+  ctx.translate(mouseX, mouseY);
+  ctx.rotate(-0.12 - 0.25 * aim.lean + 0.45 * aim.kick);
+  ctx.scale(k, k);
+  ctx.translate(-9.5, -9.5);
+  // A thin white keyline so it reads over black outlines and coins.
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 3 / k;
+  ctx.strokeStyle = '#fff';
+  ctx.stroke(aimPath);
+  ctx.fillStyle = INK;
+  ctx.fill(aimPath);
+  ctx.restore();
+}
+
+// Short black dashes that shoot out from the shot and vanish.
+function drawBlasts(ctx) {
+  const LIFE = 0.2;
+  blasts = blasts.filter((b) => clock - b.born < LIFE);
+  ctx.save();
+  ctx.strokeStyle = INK;
+  ctx.lineCap = 'round';
+  for (const b of blasts) {
+    const u = (clock - b.born) / LIFE;
+    const e = 1 - Math.pow(1 - u, 3);
+    ctx.lineWidth = 7 * (1 - u);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * TWO_PI + 0.2;
+      const r0 = 26 + 40 * e;
+      const r1 = r0 + 22 * (1 - u);
+      ctx.beginPath();
+      ctx.moveTo(b.x + Math.cos(a) * r0, b.y + Math.sin(a) * r0);
+      ctx.lineTo(b.x + Math.cos(a) * r1, b.y + Math.sin(a) * r1);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
 }
 
 function windowResized() {
