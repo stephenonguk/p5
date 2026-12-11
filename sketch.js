@@ -126,7 +126,7 @@ const FALL_TIME = 1.0;    // seconds down, from the top of the arc to off screen
 const EASE_UP = 2;        // ease out 45: 1 - (1 - u)^2 (75 was ^3)
 const EASE_DOWN = 2;      // ease in 45: u^2
 // The $ to $$$$ slider sets roughly how many coins are in the air.
-const COINS_MIN = 10;     // $
+const COINS_MIN = 3;     // $
 const COINS_MAX = 40;     // $$$$
 const COIN_LIFE = 1.7;    // average seconds a coin is up, to pace the throws
 const BURST_SHARE = 0.5;  // half of them come in the opening burst
