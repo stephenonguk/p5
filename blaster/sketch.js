@@ -3,7 +3,15 @@
 // each other and the walls. A receipt's total sets how long it is (1 to 10
 // lines) and how many coins it pays out. Click one and it bursts into Bills coins,
 // shoving its neighbours away; a fresh receipt pops in somewhere else.
-// A click on empty space just flicks out a couple of coins.
+// A click on empty space just flicks out a couple of coins. Bottom left, a
+// running total adds up every bill you've blasted.
+//
+// You can lose money two ways. Every receipt is due: its yellow total chip
+// drains like a fuse, the receipt shakes when it's nearly out, and if it runs
+// out it's stamped OVERDUE, a late fee comes off your total, and it goes up
+// in a cartoon puff of smoke. And now and then a black FRAUD receipt drifts
+// in: blast it and you pay it; leave it and it's stamped BLOCKED and puffs
+// away free.
 
 const INK = '#000';
 const BG = '#FFFFFF';
@@ -28,6 +36,22 @@ const POP_IN = 0.55;         // seconds to pop in
 const SHOVE_R = 480;         // a burst shoves receipts within this far
 const SHOVE = 520;
 
+// Losing money
+const DUE = [8, 12];         // seconds a receipt has before it's overdue
+const LATE_FEE = 0.5;        // share of an overdue receipt's total you lose
+const FRAUD_CHANCE = 0.2;    // share of receipts that are fraud
+const STAMP_TIME = 0.42;     // seconds an OVERDUE / BLOCKED stamp shows before it puffs
+const SHAKE_AT = 0.25;       // starts shaking with this much of its time left
+const PURPLE = '#B196F8';
+let floats = [];             // floating +$ / -$ amounts
+let smokes = [];             // cartoon smoke puffs
+
+// Toon lighting, as on the coins: lit from the top left.
+const PAPER_SHADE = '#DCDEF2';  // cool shadow on white paper (the avatar's eye shade)
+const CHIP_SHADE = '#AFBA00';   // the coins' yellow shadow tone
+const FRAUD_LIGHT = '#3A3A48';  // lit edge on black paper
+const LIGHT_OFF = 11;           // px the shading is offset by, screen space
+
 let coins = [];
 let receipts = [];
 let rings = [];
@@ -39,6 +63,9 @@ const AIM_SIZE = 64;         // px across
 let aimPath;
 const aim = { shown: false, kick: 0, kv: 0, lean: 0 };
 let blasts = [];             // blast lines: { x, y, born }
+
+// Running total of blasted bills.
+const score = { total: 0, shown: 0, pop: 0, pv: 0, rect: null }; // rect: where the chip sits, receipts bounce off it
 
 function setup() {
   createCanvas(windowWidth, windowHeight);
@@ -107,7 +134,36 @@ function makeReceipt(awayFrom) {
     items: Array.from({ length: lines }, () => random(0.3, 0.62)),
     total,
     header: random(0.45, 0.7),
+    fraud: random() < FRAUD_CHANCE,
+    due: random(DUE[0], DUE[1]),
+    dying: null, // { at, stamp } once it's overdue or blocked
   };
+}
+
+// Share of its time a receipt has left: 1 when it lands, 0 when it's due.
+function timeLeft(r) {
+  return constrain(1 - (clock - r.born - POP_IN) / r.due, 0, 1);
+}
+
+// Out of time: an ordinary receipt costs a late fee; a fraud one is just blocked.
+function expire(r) {
+  r.dying = { at: clock, stamp: r.fraud ? 'BLOCKED' : 'OVERDUE' };
+  if (!r.fraud) {
+    const fee = Math.round(r.total * LATE_FEE * 100) / 100;
+    lose(fee, r.x, r.y);
+  }
+}
+
+function gain(amount, x, y) {
+  score.total += amount;
+  score.pv += 14;
+  floats.push({ x, y, amount, born: clock });
+}
+
+function lose(amount, x, y) {
+  score.total -= amount;
+  score.pv += 18;
+  floats.push({ x, y, amount: -amount, born: clock });
 }
 
 function receiptScale(r) {
@@ -230,8 +286,8 @@ function stepReceipts(dt) {
     r.vy *= f;
   }
 
-  // Receipt against receipt. Ones still popping in sit out.
-  const live = receipts.filter((r) => clock - r.born > POP_IN * 0.5);
+  // Receipt against receipt. Ones still popping in, or stamped, sit out.
+  const live = receipts.filter((r) => clock - r.born > POP_IN * 0.5 && !r.dying);
   for (let i = 0; i < live.length; i++) {
     for (let j = i + 1; j < live.length; j++) {
       const A = live[i];
@@ -265,6 +321,14 @@ function stepReceipts(dt) {
           resolve(r, null, px, py, nx, ny, depth);
         }
       }
+      // The score chip is solid: out through its nearest side.
+      const b = score.rect;
+      if (b && px > b.x0 && px < b.x1 && py > b.y0 && py < b.y1) {
+        const sides = [[px - b.x0, 1, 0], [b.x1 - px, -1, 0], [py - b.y0, 0, 1], [b.y1 - py, 0, -1]];
+        sides.sort((m, n) => m[0] - n[0]);
+        const [depth, nx, ny] = sides[0];
+        resolve(r, null, px, py, nx, ny, depth);
+      }
     }
   }
 
@@ -295,20 +359,45 @@ function drawReceipt(ctx, r) {
     return;
   }
   const { w, h, k } = r;
+  const left0 = timeLeft(r);
+  // Nearly due: it shakes, harder as it runs out.
+  const shake = !r.dying && !r.fraud && left0 < SHAKE_AT ? 1 - left0 / SHAKE_AT : 0;
   ctx.save();
-  ctx.translate(r.x, r.y);
-  ctx.rotate(r.ang);
+  ctx.translate(r.x + Math.sin(clock * 53) * 3 * shake, r.y + Math.cos(clock * 47) * 2 * shake);
+  ctx.rotate(r.ang + Math.sin(clock * 38) * 0.06 * shake);
   ctx.scale(s, s);
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  // Flat: white paper, black outline.
+  // Flat: white paper, black outline. Fraud receipts are black with white print.
+  const paper = r.fraud ? INK : '#fff';
+  const print = r.fraud ? '#fff' : INK;
   ctx.strokeStyle = INK;
   ctx.lineWidth = 4;
+  // Toon shading: fill the shadow (or, on fraud, the lit) tone, then lay the
+  // paper over it nudged towards the light, leaving a crescent on the far
+  // edges. The nudge is screen-aligned, so the light stays put as it turns.
+  const toLight = (d) => {
+    const a = -r.ang;
+    const lx = -0.7 * d;
+    const ly = -0.7 * d;
+    return [(lx * Math.cos(a) - ly * Math.sin(a)) / s, (lx * Math.sin(a) + ly * Math.cos(a)) / s];
+  };
   receiptPath(ctx, w, h);
-  ctx.fillStyle = '#fff';
+  ctx.fillStyle = r.fraud ? FRAUD_LIGHT : PAPER_SHADE;
   ctx.fill();
+  ctx.save();
+  receiptPath(ctx, w, h);
+  ctx.clip();
+  const [ox, oy] = r.fraud ? toLight(-LIGHT_OFF) : toLight(LIGHT_OFF);
+  ctx.translate(ox, oy);
+  receiptPath(ctx, w, h);
+  ctx.fillStyle = paper;
+  ctx.fill();
+  ctx.restore();
+  receiptPath(ctx, w, h);
   ctx.stroke();
+  ctx.strokeStyle = print;
 
   // Print: merchant, date, dashed rule, items, rule, total on a yellow chip.
   const left = -w / 2 + 16 * k;
@@ -320,7 +409,7 @@ function drawReceipt(ctx, r) {
     ctx.roundRect(x, yy - bh / 2, bw, bh, bh / 2);
     ctx.fill();
   };
-  ctx.fillStyle = INK;
+  ctx.fillStyle = print;
   bar(-inner * r.header / 2, y, inner * r.header, 10 * k);
   y += 15 * k;
   bar(-inner * 0.2, y, inner * 0.4, 4 * k);
@@ -345,20 +434,71 @@ function drawReceipt(ctx, r) {
   rule(y);
   y += 22 * k;
 
-  ctx.fillStyle = YELLOW;
+  // Total chip. On an ordinary receipt the yellow drains left to right as it
+  // nears its due date, like a fuse. Fraud receipts get a purple FRAUD chip.
+  const cx = left - 5 * k;
+  const cw = inner + 10 * k;
+  const chip = () => {
+    ctx.beginPath();
+    ctx.roundRect(cx, y - 15 * k, cw, 30 * k, 8 * k);
+  };
   ctx.lineWidth = 3 * k;
-  ctx.beginPath();
-  ctx.roundRect(left - 5 * k, y - 15 * k, inner + 10 * k, 30 * k, 8 * k);
-  ctx.fill();
+  ctx.strokeStyle = INK;
+  if (r.fraud) {
+    ctx.fillStyle = PURPLE;
+    chip();
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#fff';
+    chip();
+    ctx.fill();
+    ctx.save();
+    chip();
+    ctx.clip();
+    // The fuse: yellow drains left to right. Its shadow tone sits along the
+    // bottom, with a white glint along the top.
+    const fw = cw * (r.dying ? 0 : left0);
+    ctx.fillStyle = CHIP_SHADE;
+    ctx.fillRect(cx, y - 15 * k, fw, 30 * k);
+    ctx.fillStyle = YELLOW;
+    ctx.fillRect(cx, y - 15 * k, fw, 22 * k);
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillRect(cx + 7 * k, y - 11 * k, Math.max(0, Math.min(fw - 14 * k, cw * 0.32)), 3.5 * k);
+    ctx.restore();
+  }
+  chip();
   ctx.stroke();
   ctx.fillStyle = INK;
   ctx.textBaseline = 'middle';
   ctx.font = `800 ${11 * k}px InterV, sans-serif`;
   ctx.textAlign = 'left';
-  ctx.fillText('TOTAL', left + 2 * k, y + 1 * k);
+  ctx.fillText(r.fraud ? 'FRAUD' : 'TOTAL', left + 2 * k, y + 1 * k);
   ctx.font = `850 ${16 * k}px InterV, sans-serif`;
   ctx.textAlign = 'right';
   ctx.fillText(`$${r.total.toFixed(2)}`, right - 2 * k, y + 1 * k);
+
+  // OVERDUE / BLOCKED stamp, slammed on at an angle.
+  if (r.dying) {
+    const u = constrain((clock - r.dying.at) / 0.14, 0, 1);
+    const slam = 1 + 0.8 * (1 - u) * (1 - u);
+    ctx.save();
+    ctx.rotate(-0.28);
+    ctx.scale(slam, slam);
+    ctx.font = `900 ${24 * k}px InterV, sans-serif`;
+    ctx.textAlign = 'center';
+    const tw = ctx.measureText(r.dying.stamp).width + 22 * k;
+    const th = 40 * k;
+    ctx.beginPath();
+    ctx.roundRect(-tw / 2, -th / 2, tw, th, 6 * k);
+    ctx.fillStyle = r.fraud ? PURPLE : '#fff';
+    ctx.fill();
+    ctx.lineWidth = 5 * k;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    ctx.fillStyle = INK;
+    ctx.fillText(r.dying.stamp, 0, 2 * k);
+    ctx.restore();
+  }
   ctx.restore();
 }
 
@@ -366,6 +506,9 @@ function drawReceipt(ctx, r) {
 function hitReceipt(mx, my) {
   for (let i = receipts.length - 1; i >= 0; i--) {
     const r = receipts[i];
+    if (r.dying) {
+      continue;
+    }
     const a = -r.ang;
     const s = receiptScale(r);
     const dx = mx - r.x;
@@ -381,10 +524,16 @@ function hitReceipt(mx, my) {
 
 function cashIn(r) {
   receipts = receipts.filter((q) => q !== r);
-  const t = totalT(r.total);
-  // Bigger totals pay out more coins.
-  const n = Math.round(lerp(8, 18, t));
-  fireCoins(r.x, r.y, n, lerp(0.85, 1.1, t));
+  if (r.fraud) {
+    // You paid the fraudster: no coins, money off.
+    lose(r.total, r.x, r.y);
+  } else {
+    gain(r.total, r.x, r.y);
+    const t = totalT(r.total);
+    // Bigger totals pay out more coins.
+    const n = Math.round(lerp(8, 18, t));
+    fireCoins(r.x, r.y, n, lerp(0.85, 1.1, t));
+  }
   rings.push({ x: r.x, y: r.y, born: clock, size: Math.max(r.w, r.h) });
   pending.push({ at: clock + RESPAWN_DELAY, awayFrom: { x: r.x, y: r.y } });
   // The blast shoves the neighbours.
@@ -454,6 +603,20 @@ function mousePressed() {
 function draw() {
   const dt = Math.min(deltaTime / 1000, 1 / 30);
   clock += dt;
+  // Due dates: overdue receipts get stamped, stamped ones leave after a beat.
+  for (const r of receipts) {
+    if (!r.dying && clock - r.born > POP_IN + r.due) {
+      expire(r);
+    }
+  }
+  receipts = receipts.filter((r) => {
+    if (r.dying && clock - r.dying.at > STAMP_TIME) {
+      puff(r.x, r.y, Math.max(r.w, r.h));
+      pending.push({ at: clock + 0.35, awayFrom: { x: r.x, y: r.y } });
+      return false;
+    }
+    return true;
+  });
   pending = pending.filter((p) => {
     if (clock >= p.at && receipts.length < receiptCount()) {
       receipts.push(makeReceipt(p.awayFrom));
@@ -471,6 +634,7 @@ function draw() {
   background(BG);
   const ctx = drawingContext;
   receipts.forEach((r) => drawReceipt(ctx, r));
+  drawSmoke(ctx);
 
   // Burst ring: a thick black outline that snaps out and thins away.
   const RING = 0.28;
@@ -487,9 +651,179 @@ function draw() {
     ctx.restore();
   }
 
+  drawScore(ctx, dt);
   coins.forEach((c) => Coin.draw(ctx, c, COIN_SCALE));
+  drawFloats(ctx);
   drawBlasts(ctx);
   drawAim(ctx);
+}
+
+// ---------- cartoon smoke ----------
+
+// A puff: a lumpy cloud of overlapping circles that blooms out, then shrinks
+// and drifts up, plus a few little puffs thrown off the sides. Drawn the
+// cartoon way: every circle's outline first, then every fill on top, so the
+// lumps merge into one outlined cloud. Each lump has a shadow crescent.
+function puff(x, y, size) {
+  const lumps = [];
+  const n = 9;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * TWO_PI + random(-0.3, 0.3);
+    const d = size * random(0.12, 0.3);
+    lumps.push({ dx: Math.cos(a) * d, dy: Math.sin(a) * d * 0.8, r: size * random(0.2, 0.3), delay: random(0, 0.06) });
+  }
+  lumps.push({ dx: 0, dy: 0, r: size * 0.34, delay: 0 });
+  const bits = [];
+  for (let i = 0; i < 6; i++) {
+    const a = random(TWO_PI);
+    bits.push({ a, v: size * random(1.6, 2.6), r: size * random(0.06, 0.11) });
+  }
+  // Outline weight: bold, like cartoon smoke, and scaled with the cloud.
+  const line = Math.max(6, size * 0.045);
+  smokes.push({ x, y, born: clock, lumps, bits, line });
+}
+
+function drawSmoke(ctx) {
+  const LIFE = 0.75;
+  smokes = smokes.filter((m) => clock - m.born < LIFE);
+  for (const m of smokes) {
+    const t = clock - m.born;
+    const u = t / LIFE;
+    const lift = -40 * u * u;
+    // Every lump and bit as [x, y, radius] at this moment.
+    const circles = [];
+    for (const l of m.lumps) {
+      const v = constrain((t - l.delay) / 0.18, 0, 1);
+      const grow = 1 - Math.pow(1 - v, 3) * 1 + 0.18 * Math.sin(v * PI); // blooms with a bump
+      const shrink = u > 0.45 ? 1 - Math.pow((u - 0.45) / 0.55, 1.6) : 1;
+      const r = l.r * grow * shrink;
+      if (r > 0.5) {
+        circles.push([m.x + l.dx * (1 + u * 0.6), m.y + l.dy * (1 + u * 0.6) + lift, r]);
+      }
+    }
+    for (const b of m.bits) {
+      const e = 1 - Math.pow(1 - u, 2);
+      const r = b.r * (1 - u);
+      if (r > 0.5) {
+        circles.push([m.x + Math.cos(b.a) * b.v * e * 0.5, m.y + Math.sin(b.a) * b.v * e * 0.5 + lift * 1.4, r]);
+      }
+    }
+    ctx.save();
+    // Outlines: one even weight all round. Small bits get a thinner line so
+    // they don't turn into black dots.
+    ctx.fillStyle = INK;
+    for (const [cx, cy, r] of circles) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + Math.min(m.line, Math.max(3, r * 0.45)), 0, TWO_PI);
+      ctx.fill();
+    }
+    // Shadow tone, then the lit white nudged up-left: a crescent per lump.
+    // The white stays inside its lump, so it never eats into the outline.
+    ctx.fillStyle = PAPER_SHADE;
+    for (const [cx, cy, r] of circles) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, TWO_PI);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#fff';
+    for (const [cx, cy, r] of circles) {
+      ctx.beginPath();
+      ctx.arc(cx - r * 0.12, cy - r * 0.12, r * 0.8, 0, TWO_PI);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+// ---------- running total ----------
+
+const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+
+// Bottom left: a small label over the total, set on a yellow chip like the
+// receipts' own. The figure rolls up to the new total and the chip jumps.
+function drawScore(ctx, dt) {
+  // Roll the shown figure up to the real one.
+  score.shown += (score.total - score.shown) * Math.min(1, dt * 7);
+  if (Math.abs(score.total - score.shown) < 0.005) {
+    score.shown = score.total;
+  }
+  // Jump on a stiff spring.
+  const K = 380;
+  const C = 2 * 0.4 * Math.sqrt(K);
+  score.pv += (-K * score.pop - C * score.pv) * dt;
+  score.pop += score.pv * dt;
+
+  const k = Math.min(1, Math.max(0.65, width / 900)); // smaller on phones
+  const pad = 22 * k;
+  const label = 'BILLS BLASTED';
+  const figure = money.format(score.shown);
+  ctx.save();
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = `850 ${38 * k}px InterV, sans-serif`;
+  const fw = ctx.measureText(figure).width;
+  const chipW = fw + 28 * k;
+  const chipH = 54 * k;
+  const x = pad;
+  const y = height - pad - chipH;
+  // Label and chip together, plus a little air, as an obstacle for receipts.
+  score.rect = { x0: 0, y0: y - 28 * k, x1: x + Math.max(chipW, 150 * k) + 12, y1: height };
+
+  ctx.translate(x, y + chipH);
+  ctx.scale(1 + 0.14 * score.pop, 1 + 0.14 * score.pop);
+  ctx.translate(-x, -(y + chipH));
+
+  ctx.fillStyle = INK;
+  ctx.font = `800 ${13 * k}px InterV, sans-serif`;
+  ctx.fillText(label, x + 2 * k, y - 9 * k);
+
+  // In the negative the chip goes black.
+  const owing = score.shown < -0.004;
+  ctx.fillStyle = owing ? INK : YELLOW;
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect(x, y, chipW, chipH, 12 * k);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = owing ? '#fff' : INK;
+  ctx.font = `850 ${38 * k}px InterV, sans-serif`;
+  ctx.fillText(figure, x + 14 * k, y + chipH / 2 + 13 * k);
+  ctx.restore();
+}
+
+// +$ / -$ amounts that float up from where the money came or went: gains on
+// a yellow chip, losses on a black one.
+function drawFloats(ctx) {
+  const LIFE = 1.1;
+  floats = floats.filter((f) => clock - f.born < LIFE);
+  const k = Math.min(1, Math.max(0.7, width / 900));
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `850 ${24 * k}px InterV, sans-serif`;
+  for (const f of floats) {
+    const u = (clock - f.born) / LIFE;
+    const rise = 1 - Math.pow(1 - u, 3);
+    const pop = Math.min(1, u / 0.12);
+    const text = (f.amount < 0 ? '-' : '+') + money.format(Math.abs(f.amount));
+    const tw = ctx.measureText(text).width + 18 * k;
+    const th = 34 * k;
+    ctx.save();
+    ctx.globalAlpha = u > 0.7 ? 1 - (u - 0.7) / 0.3 : 1;
+    ctx.translate(f.x, f.y - 30 - 70 * rise);
+    ctx.scale(0.6 + 0.4 * pop, 0.6 + 0.4 * pop);
+    ctx.beginPath();
+    ctx.roundRect(-tw / 2, -th / 2, tw, th, 9 * k);
+    ctx.fillStyle = f.amount < 0 ? INK : YELLOW;
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    ctx.fillStyle = f.amount < 0 ? '#fff' : INK;
+    ctx.fillText(text, 0, 1);
+    ctx.restore();
+  }
+  ctx.restore();
 }
 
 // ---------- the Ramp cursor ----------

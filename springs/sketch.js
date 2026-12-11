@@ -1,16 +1,25 @@
-// Springy Grid: a mesh of dots on springs. Each dot is sprung to its home and
-// to its four neighbours, so a shove ripples outward through the grid. A Ramp
-// logo (flat black) chases the cursor on its own loose spring and ploughs
-// through the dots; a click sends a shockwave out from the logo. Dots never
-// stretch and are drawn one at a time, body then face, so the 3D holds up
-// even when they crowd. The logo clears a round hole in the field: nothing
-// gets inside a circle that wraps the whole logo, so no dot ever touches it.
+// Springy Grid: a mesh of spinning coins on springs. Each coin is sprung to its
+// home and to its four neighbours, so a shove ripples outward through the grid.
+// A Ramp logo (flat black) chases the cursor on its own loose spring and
+// ploughs through them; a click sends a shockwave out from the logo. The logo
+// clears a round hole in the field: nothing gets inside a circle that wraps
+// the whole logo, so no coin ever touches it.
+//
+// The coins are the Bills coin (lib/coin.js). Drawing hundreds of them every
+// frame would be too slow, so one coin's full spin is rendered once at load
+// into a strip of frames, and each coin just shows the frame for its angle.
 
 const INK = '#000';
-const YELLOW = '#E4F222';
 const BG = '#F2F5F9';
-const GAP = 44;
-const R = 11;
+const GAP = 54;
+const R = 17;            // coin radius, px
+
+// Coins
+const COIN_TILT = 0.4;   // flip axis tipped towards you, so the edge reads mid-turn
+const SPIN = 1.6;        // radians per second at rest
+const SPIN_KICK = 0.012; // extra spin per px/s of the coin's own speed
+const SPIN_FRAMES = 48;  // pre-rendered frames for one full turn
+let spinFrames = null;   // [{ img, half }] once the coin is rendered
 
 // Dots
 const HOME = 48;        // pull back to home
@@ -32,9 +41,9 @@ let logoPath;
 
 // The clearing: a circle round the logo, measured from its outline at load.
 let logoRadius = LOGO_SIZE * 0.7; // px, replaced by the measured value
-// A dot's footprint: face plus its body offset down-left, as one circle.
-const DOT_OFF = { x: -2, y: 1.25 };
-const DOT_CLEAR = R + 1.5 + 2.4 + 2; // px: face, stroke, half the body offset, a hair of air
+// A coin's footprint: radius, the edge's thickness when it's tipped, a hair of air.
+const DOT_OFF = { x: 0, y: 0 };
+const DOT_CLEAR = R + 4 + 2;
 
 let dots = [];
 let cols = 0;
@@ -49,6 +58,25 @@ function setup() {
   logo.x = width / 2;
   logo.y = height / 2;
   build();
+  // The $ needs its font before the coin can be rendered.
+  document.fonts.load('100px Pirata').then(() => (spinFrames = renderSpin()));
+}
+
+// One coin's spin, as SPIN_FRAMES little canvases at screen resolution.
+function renderSpin() {
+  const pd = Math.max(2, pixelDensity());
+  const half = R + 8; // room for the edge when it's side-on
+  const frames = [];
+  for (let f = 0; f < SPIN_FRAMES; f++) {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = Math.ceil(half * 2 * pd);
+    const g = cv.getContext('2d');
+    g.scale(pd, pd);
+    Coin.draw(g, { x: half, y: half, z: 1, a: (f / SPIN_FRAMES) * TWO_PI, tilt: COIN_TILT, roll: 0 },
+      R / Coin.R, { line: 2.2, reeds: 28 });
+    frames.push(cv);
+  }
+  return { frames, half };
 }
 
 function build() {
@@ -61,7 +89,8 @@ function build() {
     for (let i = 0; i < cols; i++) {
       const hx = ox + i * GAP;
       const hy = oy + j * GAP;
-      dots.push({ hx, hy, x: hx, y: hy, vx: 0, vy: 0 });
+      // Start angles run in a diagonal wave, so the field turns like a ripple.
+      dots.push({ hx, hy, x: hx, y: hy, vx: 0, vy: 0, a: (i + j) * 0.45 });
     }
   }
 }
@@ -218,16 +247,19 @@ function draw() {
   }
   background(BG);
 
-  // Dots: flat extruded, black body down-left, yellow face. Each dot is drawn
-  // whole (body, then face) top row first, so a dot that crowds its neighbour
-  // sits in front of it like a real stack instead of losing its edge.
-  stroke(INK);
-  strokeWeight(3);
+  // Coins: each turns steadily, faster while it's being shoved, and shows the
+  // pre-rendered frame for its angle. Top row first, so crowded coins stack.
   for (const d of dots) {
-    fill(INK);
-    circle(d.x - 4, d.y + 2.5, R * 2);
-    fill(YELLOW);
-    circle(d.x, d.y, R * 2);
+    d.a += (SPIN + Math.hypot(d.vx, d.vy) * SPIN_KICK) * dt;
+  }
+  if (spinFrames) {
+    const ctx = drawingContext;
+    const { frames, half } = spinFrames;
+    const n = frames.length;
+    for (const d of dots) {
+      const f = ((Math.round((d.a / TWO_PI) * n) % n) + n) % n;
+      ctx.drawImage(frames[f], d.x - half, d.y - half, half * 2, half * 2);
+    }
   }
 
   drawLogo();

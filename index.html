@@ -62,6 +62,11 @@
       display: block;
     }
     .avatar[hidden] { display: none; }
+    /* Read out, not shown: the avatar stands in for the name. */
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; overflow: hidden;
+      clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+    }
     .tools { display: flex; align-items: center; gap: 10px; }
     .count {
       font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 0.02em;
@@ -172,8 +177,8 @@
 <body>
   <header>
     <h1 class="wordmark">
-      <img class="avatar" src="avatar.png" alt="" width="345" height="300" onerror="this.hidden = true">
-      <span>Stephen's Playground</span>
+      <img class="avatar" src="avatar.png" alt="" width="345" height="300" title="Stephen's Playground" onerror="this.hidden = true">
+      <span class="sr-only">Stephen's Playground</span>
     </h1>
     <div class="tools">
       <span class="count" aria-live="polite"><b id="num">01</b> / <span id="total">01</span></span>
@@ -220,7 +225,7 @@
       {
         slug: 'springs',
         title: 'Springy Grid',
-        how: 'Steer the Ramp logo through the dots. Click to shove them.',
+        how: 'Steer the Ramp logo through the coins. Click to shove them.',
         src: 'springs/',
         bg: '#F2F5F9',
       },
@@ -228,7 +233,7 @@
         slug: 'blaster',
         aliases: ['confetti'], // old link
         title: 'Receipt Blaster',
-        how: 'Aim the Ramp logo at a receipt and click to blast it.',
+        how: 'Blast receipts before they go overdue. Leave the fraud ones alone.',
         src: 'blaster/',
         bg: '#FFFFFF',
       },
