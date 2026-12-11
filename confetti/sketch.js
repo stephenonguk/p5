@@ -7,7 +7,6 @@
 const INK = '#000';
 const BG = '#FFFFFF';
 const YELLOW = '#E4F222';
-const EX = { x: -0.87, y: 0.49 }; // extrusion direction, as in Bills
 const GRAVITY = 1700;
 const COIN_SCALE = 0.42;     // px per coin unit
 const MAX_COINS = 60;        // the coin is heavy to draw; oldest go first past this
@@ -18,7 +17,6 @@ const LINE_H = 13;           // one item line, at full size
 const TOTAL_RANGE = [4, 150];
 const LINES = [1, 10];
 const COIN_Z = [0.42, 1.1];  // coin size for the smallest and biggest totals
-const RECEIPT_DEPTH = 10;
 const TEETH = 9;             // zigzag teeth along the torn bottom
 const CRUISE = [45, 85];     // px per second each receipt settles back to
 const BOUNCE = 0.85;         // restitution, receipts and walls
@@ -241,8 +239,8 @@ function stepReceipts(dt) {
     }
   }
 
-  // Walls: every corner stays inside, with room for the extrusion.
-  const pad = RECEIPT_DEPTH + 4;
+  // Walls: every corner stays inside.
+  const pad = 4;
   for (const r of receipts) {
     for (const [px, py] of corners(r, 0)) {
       const walls = [
@@ -293,22 +291,9 @@ function drawReceipt(ctx, r) {
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  // Extrusion (screen-aligned, down-left), then the face.
-  ctx.fillStyle = INK;
+  // Flat: white paper, black outline.
   ctx.strokeStyle = INK;
   ctx.lineWidth = 4;
-  const depth = RECEIPT_DEPTH * (1 + 0.6 * r.hover);
-  const a = -r.ang;
-  const ex = (EX.x * Math.cos(a) - EX.y * Math.sin(a)) / s;
-  const ey = (EX.x * Math.sin(a) + EX.y * Math.cos(a)) / s;
-  for (let d = depth; d > 0; d -= 1) {
-    ctx.save();
-    ctx.translate(ex * d, ey * d);
-    receiptPath(ctx, w, h);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  }
   receiptPath(ctx, w, h);
   ctx.fillStyle = '#fff';
   ctx.fill();
