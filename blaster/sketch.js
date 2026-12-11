@@ -9,9 +9,10 @@
 // You can lose money two ways. Every receipt is due: its yellow total chip
 // drains like a fuse, the receipt shakes when it's nearly out, and if it runs
 // out it's stamped OVERDUE, a late fee comes off your total, and it goes up
-// in a cartoon puff of smoke. And now and then a black FRAUD receipt drifts
-// in: blast it and you pay it; leave it and it's stamped BLOCKED and puffs
-// away free.
+// in a cartoon puff of smoke. And some receipts are fakes. They look almost
+// right, with small tells: a faint lavender tint, crooked print, and T0TAL
+// spelt with a zero. Blast one and you pay it (it shows FRAUD as the money
+// goes); leave it and it's stamped BLOCKED and puffs away free.
 //
 // It's a 30-second round. The clock (bottom right) starts on your first
 // click; nothing counts down before that. When time's up, every receipt goes
@@ -59,7 +60,8 @@ let smokes = [];             // cartoon smoke puffs
 // Toon lighting, as on the coins: lit from the top left.
 const PAPER_SHADE = '#DCDEF2';  // cool shadow on white paper (the avatar's eye shade)
 const CHIP_SHADE = '#AFBA00';   // the coins' yellow shadow tone
-const FRAUD_LIGHT = '#3A3A48';  // lit edge on black paper
+const FAKE_PAPER = '#F3EFFF';   // a fake's paper: only just lavender
+const FAKE_SHADE = '#D8D0F6';   // its shadow tone
 const LIGHT_OFF = 11;           // px the shading is offset by, screen space
 
 let coins = [];
@@ -160,6 +162,8 @@ function makeReceipt(awayFrom) {
     total,
     header: random(0.45, 0.7),
     fraud: random() < FRAUD_CHANCE,
+    // A fake's print is a bit off: each line nudged and tilted a touch.
+    wonk: Array.from({ length: lines + 2 }, () => ({ dx: random(-4, 4), dy: random(-1.6, 1.6), a: random(-0.05, 0.05) })),
     due: random(DUE[0], DUE[1]),
     dying: null, // { at, stamp } once it's overdue or blocked
   };
@@ -185,10 +189,10 @@ function gain(amount, x, y) {
   floats.push({ x, y, amount, born: clock });
 }
 
-function lose(amount, x, y) {
+function lose(amount, x, y, label) {
   score.total -= amount;
   score.pv += 18;
-  floats.push({ x, y, amount: -amount, born: clock });
+  floats.push({ x, y, amount: -amount, born: clock, label });
 }
 
 function receiptScale(r) {
@@ -387,7 +391,8 @@ function drawReceipt(ctx, r) {
   const { w, h, k } = r;
   const left0 = timeLeft(r);
   // Nearly due: it shakes, harder as it runs out.
-  const shake = !r.dying && !r.fraud && left0 < SHAKE_AT ? 1 - left0 / SHAKE_AT : 0;
+  // Fakes shake too: a nearly-due fake is tempting to blast.
+  const shake = !r.dying && left0 < SHAKE_AT ? 1 - left0 / SHAKE_AT : 0;
   ctx.save();
   ctx.translate(r.x + Math.sin(clock * 53) * 3 * shake, r.y + Math.cos(clock * 47) * 2 * shake);
   ctx.rotate(r.ang + Math.sin(clock * 38) * 0.06 * shake);
@@ -395,12 +400,12 @@ function drawReceipt(ctx, r) {
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  // Flat: white paper, black outline. Fraud receipts are black with white print.
-  const paper = r.fraud ? INK : '#fff';
-  const print = r.fraud ? '#fff' : INK;
+  // Flat paper, black outline and print. A fake's paper is only just lavender.
+  const paper = r.fraud ? FAKE_PAPER : '#fff';
+  const print = INK;
   ctx.strokeStyle = INK;
   ctx.lineWidth = 4;
-  // Toon shading: fill the shadow (or, on fraud, the lit) tone, then lay the
+  // Toon shading: fill the shadow tone, then lay the
   // paper over it nudged towards the light, leaving a crescent on the far
   // edges. The nudge is screen-aligned, so the light stays put as it turns.
   const toLight = (d) => {
@@ -410,12 +415,12 @@ function drawReceipt(ctx, r) {
     return [(lx * Math.cos(a) - ly * Math.sin(a)) / s, (lx * Math.sin(a) + ly * Math.cos(a)) / s];
   };
   receiptPath(ctx, w, h);
-  ctx.fillStyle = r.fraud ? FRAUD_LIGHT : PAPER_SHADE;
+  ctx.fillStyle = r.fraud ? FAKE_SHADE : PAPER_SHADE;
   ctx.fill();
   ctx.save();
   receiptPath(ctx, w, h);
   ctx.clip();
-  const [ox, oy] = r.fraud ? toLight(-LIGHT_OFF) : toLight(LIGHT_OFF);
+  const [ox, oy] = toLight(LIGHT_OFF);
   ctx.translate(ox, oy);
   receiptPath(ctx, w, h);
   ctx.fillStyle = paper;
@@ -430,15 +435,24 @@ function drawReceipt(ctx, r) {
   const right = w / 2 - 16 * k;
   const inner = right - left;
   let y = -h / 2 + 22 * k;
-  const bar = (x, yy, bw, bh) => {
+  // A printed bar. On a fake, line i is nudged and tilted a touch.
+  const bar = (x, yy, bw, bh, i) => {
+    const w = r.fraud && i !== undefined ? r.wonk[i] : null;
+    ctx.save();
+    if (w) {
+      ctx.translate(x + bw / 2 + w.dx * k, yy + w.dy * k);
+      ctx.rotate(w.a);
+      ctx.translate(-(x + bw / 2), -yy);
+    }
     ctx.beginPath();
     ctx.roundRect(x, yy - bh / 2, bw, bh, bh / 2);
     ctx.fill();
+    ctx.restore();
   };
   ctx.fillStyle = print;
-  bar(-inner * r.header / 2, y, inner * r.header, 10 * k);
+  bar(-inner * r.header / 2, y, inner * r.header, 10 * k, 0);
   y += 15 * k;
-  bar(-inner * 0.2, y, inner * 0.4, 4 * k);
+  bar(-inner * 0.2, y, inner * 0.4, 4 * k, 1);
   y += 14 * k;
   const rule = (yy) => {
     ctx.save();
@@ -452,16 +466,16 @@ function drawReceipt(ctx, r) {
   };
   rule(y);
   y += 14 * k;
-  for (const f of r.items) {
-    bar(left, y, inner * f, 5 * k);
-    bar(right - inner * 0.18, y, inner * 0.18, 5 * k);
+  r.items.forEach((f, i) => {
+    bar(left, y, inner * f, 5 * k, i + 2);
+    bar(right - inner * 0.18, y, inner * 0.18, 5 * k, i + 2);
     y += LINE_H * k;
-  }
+  });
   rule(y);
   y += 22 * k;
 
-  // Total chip. On an ordinary receipt the yellow drains left to right as it
-  // nears its due date, like a fuse. Fraud receipts get a purple FRAUD chip.
+  // Total chip: the yellow drains left to right as it nears its due date,
+  // like a fuse. Fakes have one too, so they look the part.
   const cx = left - 5 * k;
   const cw = inner + 10 * k;
   const chip = () => {
@@ -470,11 +484,7 @@ function drawReceipt(ctx, r) {
   };
   ctx.lineWidth = 3 * k;
   ctx.strokeStyle = INK;
-  if (r.fraud) {
-    ctx.fillStyle = PURPLE;
-    chip();
-    ctx.fill();
-  } else {
+  {
     ctx.fillStyle = '#fff';
     chip();
     ctx.fill();
@@ -498,7 +508,7 @@ function drawReceipt(ctx, r) {
   ctx.textBaseline = 'middle';
   ctx.font = `800 ${11 * k}px InterV, sans-serif`;
   ctx.textAlign = 'left';
-  ctx.fillText(r.fraud ? 'FRAUD' : 'TOTAL', left + 2 * k, y + 1 * k);
+  ctx.fillText(r.fraud ? 'T0TAL' : 'TOTAL', left + 2 * k, y + 1 * k); // a fake spells it with a zero
   ctx.font = `850 ${16 * k}px InterV, sans-serif`;
   ctx.textAlign = 'right';
   ctx.fillText(`$${r.total.toFixed(2)}`, right - 2 * k, y + 1 * k);
@@ -551,8 +561,8 @@ function hitReceipt(mx, my) {
 function cashIn(r) {
   receipts = receipts.filter((q) => q !== r);
   if (r.fraud) {
-    // You paid the fraudster: no coins, money off.
-    lose(r.total, r.x, r.y);
+    // You paid the fraudster: no coins, money off, and it shows itself.
+    lose(r.total, r.x, r.y, 'FRAUD');
   } else {
     gain(r.total, r.x, r.y);
     const t = totalT(r.total);
@@ -1123,7 +1133,7 @@ function drawFloats(ctx) {
     const u = (clock - f.born) / LIFE;
     const rise = 1 - Math.pow(1 - u, 3);
     const pop = Math.min(1, u / 0.12);
-    const text = (f.amount < 0 ? '-' : '+') + money.format(Math.abs(f.amount));
+    const text = (f.label ? f.label + ' ' : '') + (f.amount < 0 ? '-' : '+') + money.format(Math.abs(f.amount));
     const tw = ctx.measureText(text).width + 18 * k;
     const th = 34 * k;
     ctx.save();
