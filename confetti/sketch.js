@@ -1,6 +1,8 @@
-// Coin Cannon: receipts drift around the page. Click one and it bursts into
-// the Bills coins; a fresh receipt pops in somewhere else. Bigger totals pay
-// out more coins. A click on empty space just flicks out a couple of coins.
+// Coin Cannon: receipts float around the page as rigid bodies, knocking into
+// each other and the walls. A receipt's total sets how long it is (1 to 10
+// lines) and how big its coins are. Click one and it bursts into Bills coins,
+// shoving its neighbours away; a fresh receipt pops in somewhere else.
+// A click on empty space just flicks out a couple of coins.
 
 const INK = '#000';
 const BG = '#FFFFFF';
@@ -12,13 +14,20 @@ const MAX_COINS = 60;        // the coin is heavy to draw; oldest go first past 
 
 // Receipts
 const RECEIPT_W = 150;
-const RECEIPT_H = 214;
+const LINE_H = 13;           // one item line, at full size
+const TOTAL_RANGE = [4, 150];
+const LINES = [1, 10];
+const COIN_Z = [0.42, 1.1];  // coin size for the smallest and biggest totals
 const RECEIPT_DEPTH = 10;
 const TEETH = 9;             // zigzag teeth along the torn bottom
-const DRIFT = [35, 70];      // px per second
+const CRUISE = [45, 85];     // px per second each receipt settles back to
+const BOUNCE = 0.85;         // restitution, receipts and walls
+const SPIN_DAMP = 0.35;      // angular damping per second
+const UPRIGHT = 3.2;         // pull back towards its resting tilt after a knock
 const RESPAWN_DELAY = 0.45;  // seconds after a burst before the next one pops in
 const POP_IN = 0.55;         // seconds to pop in
-const COINS_PER_DOLLAR = 1 / 4;
+const SHOVE_R = 480;         // a burst shoves receipts within this far
+const SHOVE = 520;
 
 let coins = [];
 let receipts = [];
@@ -40,22 +49,30 @@ function receiptCount() {
   return width * height > 900000 ? 4 : width * height > 400000 ? 3 : 2;
 }
 
+// 0 for the smallest total, 1 for the biggest.
+function totalT(total) {
+  return constrain((total - TOTAL_RANGE[0]) / (TOTAL_RANGE[1] - TOTAL_RANGE[0]), 0, 1);
+}
+
 // ---------- receipts ----------
 
 function makeReceipt(awayFrom) {
-  const s = random(0.85, 1.12) * Math.min(1, Math.max(0.7, width / 1100));
-  const w = RECEIPT_W * s;
-  const h = RECEIPT_H * s;
+  const total = Math.round(random(TOTAL_RANGE[0], TOTAL_RANGE[1]) * 20) / 20; // to 5 cents
+  const lines = Math.round(lerp(LINES[0], LINES[1], totalT(total)));
+  const k = Math.min(1, Math.max(0.7, width / 1100));
+  const w = RECEIPT_W * k;
+  // Header, date, rule, items, rule, total chip, torn foot.
+  const h = (126 + LINE_H * lines) * k;
   const m = Math.hypot(w, h) / 2 + 10;
   // Somewhere clear of the burst and the other receipts.
   let best = null;
   let bestScore = -1;
-  for (let t = 0; t < 30; t++) {
-    const x = random(m, width - m);
-    const y = random(m, height - m);
+  for (let t = 0; t < 40; t++) {
+    const x = random(Math.min(m, width / 2), Math.max(width - m, width / 2));
+    const y = random(Math.min(m, height / 2), Math.max(height - m, height / 2));
     let score = Infinity;
     for (const r of receipts) {
-      score = Math.min(score, Math.hypot(r.x - x, r.y - y));
+      score = Math.min(score, Math.hypot(r.x - x, r.y - y) - Math.hypot(r.w, r.h) / 2);
     }
     if (awayFrom) {
       score = Math.min(score, Math.hypot(awayFrom.x - x, awayFrom.y - y));
@@ -66,24 +83,22 @@ function makeReceipt(awayFrom) {
     }
   }
   const a = random(TWO_PI);
-  const sp = random(DRIFT[0], DRIFT[1]);
-  const items = Array.from({ length: Math.floor(random(3, 6)) }, () => random(0.3, 0.62));
-  const total = random([12.5, 18, 24.99, 36.4, 48, 64.2, 84.2, 99.95, 120]);
+  const cruise = random(CRUISE[0], CRUISE[1]);
+  const mass = (w * h) / 1000;
   return {
-    x: best.x, y: best.y, w, h,
-    vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
-    rot0: random(-0.25, 0.25),
-    phase: random(TWO_PI),
+    x: best.x, y: best.y, w, h, k,
+    vx: Math.cos(a) * cruise, vy: Math.sin(a) * cruise,
+    ang: random(-0.3, 0.3), av: random(-0.3, 0.3),
+    rest: random(-0.22, 0.22), // the tilt it settles back to
+    cruise,
+    mass,
+    inertia: (mass * (w * w + h * h)) / 12,
     born: clock,
     hover: 0,
-    items,
+    items: Array.from({ length: lines }, () => random(0.3, 0.62)),
     total,
     header: random(0.45, 0.7),
   };
-}
-
-function receiptAngle(r) {
-  return r.rot0 + Math.sin(clock * 0.9 + r.phase) * 0.07;
 }
 
 function receiptScale(r) {
@@ -94,19 +109,159 @@ function receiptScale(r) {
   return pop * (1 + 0.07 * r.hover);
 }
 
+// The receipt's four corners in world space (the torn foot counts as square).
+function corners(r, pad) {
+  const c = Math.cos(r.ang);
+  const s = Math.sin(r.ang);
+  const hw = r.w / 2 + pad;
+  const hh = r.h / 2 + pad;
+  return [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([lx, ly]) =>
+    [r.x + lx * c - ly * s, r.y + lx * s + ly * c]);
+}
+
+// Deepest corner of A inside box B: { px, py, nx, ny, depth }, normal pointing
+// out of B towards A's corner. null if none.
+function cornerInBox(A, B) {
+  const c = Math.cos(-B.ang);
+  const s = Math.sin(-B.ang);
+  let best = null;
+  for (const [px, py] of corners(A, 0)) {
+    const dx = px - B.x;
+    const dy = py - B.y;
+    const lx = dx * c - dy * s;
+    const ly = dx * s + dy * c;
+    const ox = B.w / 2 - Math.abs(lx);
+    const oy = B.h / 2 - Math.abs(ly);
+    if (ox <= 0 || oy <= 0) {
+      continue;
+    }
+    // Out through the nearest face.
+    const depth = Math.min(ox, oy);
+    let nlx = 0;
+    let nly = 0;
+    if (ox < oy) {
+      nlx = Math.sign(lx) || 1;
+    } else {
+      nly = Math.sign(ly) || 1;
+    }
+    // Back to world.
+    const nx = nlx * Math.cos(B.ang) - nly * Math.sin(B.ang);
+    const ny = nlx * Math.sin(B.ang) + nly * Math.cos(B.ang);
+    if (!best || depth > best.depth) {
+      best = { px, py, nx, ny, depth };
+    }
+  }
+  return best;
+}
+
+// Impulse between A and B (or a wall when B is null) at contact point p,
+// along normal n pointing from A towards B, overlapping by depth.
+function resolve(A, B, px, py, nx, ny, depth) {
+  if (B) {
+    const tot = A.mass + B.mass;
+    A.x -= nx * depth * (B.mass / tot);
+    A.y -= ny * depth * (B.mass / tot);
+    B.x += nx * depth * (A.mass / tot);
+    B.y += ny * depth * (A.mass / tot);
+  } else {
+    A.x -= nx * depth;
+    A.y -= ny * depth;
+  }
+  const rax = px - A.x;
+  const ray = py - A.y;
+  let vrx = -(A.vx - A.av * ray);
+  let vry = -(A.vy + A.av * rax);
+  let rbx = 0;
+  let rby = 0;
+  if (B) {
+    rbx = px - B.x;
+    rby = py - B.y;
+    vrx += B.vx - B.av * rby;
+    vry += B.vy + B.av * rbx;
+  }
+  const vn = vrx * nx + vry * ny;
+  if (vn >= 0) {
+    return; // already separating
+  }
+  const raXn = rax * ny - ray * nx;
+  const rbXn = rbx * ny - rby * nx;
+  let denom = 1 / A.mass + (raXn * raXn) / A.inertia;
+  if (B) {
+    denom += 1 / B.mass + (rbXn * rbXn) / B.inertia;
+  }
+  const j = (-(1 + BOUNCE) * vn) / denom;
+  A.vx -= (j * nx) / A.mass;
+  A.vy -= (j * ny) / A.mass;
+  A.av -= (j * raXn) / A.inertia;
+  if (B) {
+    B.vx += (j * nx) / B.mass;
+    B.vy += (j * ny) / B.mass;
+    B.av += (j * rbXn) / B.inertia;
+  }
+}
+
 function stepReceipts(dt) {
   for (const r of receipts) {
     r.x += r.vx * dt;
-    r.y += r.vy * dt + Math.sin(clock * 1.3 + r.phase) * 6 * dt;
-    const m = Math.hypot(r.w, r.h) / 2 - 20;
-    if (r.x < m && r.vx < 0 || r.x > width - m && r.vx > 0) {
-      r.vx *= -1;
+    r.y += r.vy * dt;
+    r.ang += r.av * dt;
+    // Spin freely when knocked, then come back upright so the total reads.
+    let off = (r.ang - r.rest) % TWO_PI;
+    if (off > PI) {
+      off -= TWO_PI;
+    } else if (off < -PI) {
+      off += TWO_PI;
     }
-    if (r.y < m && r.vy < 0 || r.y > height - m && r.vy > 0) {
-      r.vy *= -1;
+    r.av -= off * UPRIGHT * dt;
+    r.av *= Math.pow(SPIN_DAMP, dt);
+    // Ease back to cruising speed after a knock, so they never stall or race.
+    const sp = Math.hypot(r.vx, r.vy) || 1;
+    const f = 1 + ((r.cruise - sp) / sp) * Math.min(1, dt * 0.9);
+    r.vx *= f;
+    r.vy *= f;
+  }
+
+  // Receipt against receipt. Ones still popping in sit out.
+  const live = receipts.filter((r) => clock - r.born > POP_IN * 0.5);
+  for (let i = 0; i < live.length; i++) {
+    for (let j = i + 1; j < live.length; j++) {
+      const A = live[i];
+      const B = live[j];
+      if (Math.hypot(A.x - B.x, A.y - B.y) > (Math.hypot(A.w, A.h) + Math.hypot(B.w, B.h)) / 2) {
+        continue;
+      }
+      // A corner of one inside the other: push them apart through that face.
+      const ab = cornerInBox(A, B); // A's corner inside B
+      const ba = cornerInBox(B, A);
+      if (ab && (!ba || ab.depth >= ba.depth)) {
+        resolve(B, A, ab.px, ab.py, ab.nx, ab.ny, ab.depth);
+      } else if (ba) {
+        resolve(A, B, ba.px, ba.py, ba.nx, ba.ny, ba.depth);
+      }
     }
-    const target = r === hitReceipt(mouseX, mouseY) ? 1 : 0;
-    r.hover += (target - r.hover) * Math.min(1, dt * 14);
+  }
+
+  // Walls: every corner stays inside, with room for the extrusion.
+  const pad = RECEIPT_DEPTH + 4;
+  for (const r of receipts) {
+    for (const [px, py] of corners(r, 0)) {
+      const walls = [
+        [pad - px, -1, 0],
+        [px - (width - pad), 1, 0],
+        [pad - py, 0, -1],
+        [py - (height - pad), 0, 1],
+      ];
+      for (const [depth, nx, ny] of walls) {
+        if (depth > 0) {
+          resolve(r, null, px, py, nx, ny, depth);
+        }
+      }
+    }
+  }
+
+  const over = hitReceipt(mouseX, mouseY);
+  for (const r of receipts) {
+    r.hover += ((r === over ? 1 : 0) - r.hover) * Math.min(1, dt * 14);
   }
 }
 
@@ -130,26 +285,25 @@ function drawReceipt(ctx, r) {
   if (s <= 0.01) {
     return;
   }
-  const { w, h } = r;
-  const k = w / RECEIPT_W; // detail scale
-  const lw = 4;
+  const { w, h, k } = r;
   ctx.save();
   ctx.translate(r.x, r.y);
-  ctx.rotate(receiptAngle(r));
+  ctx.rotate(r.ang);
   ctx.scale(s, s);
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  // Extrusion, then face.
+  // Extrusion (screen-aligned, down-left), then the face.
   ctx.fillStyle = INK;
   ctx.strokeStyle = INK;
-  ctx.lineWidth = lw;
+  ctx.lineWidth = 4;
   const depth = RECEIPT_DEPTH * (1 + 0.6 * r.hover);
+  const a = -r.ang;
+  const ex = (EX.x * Math.cos(a) - EX.y * Math.sin(a)) / s;
+  const ey = (EX.x * Math.sin(a) + EX.y * Math.cos(a)) / s;
   for (let d = depth; d > 0; d -= 1) {
     ctx.save();
-    // The extrusion stays screen-aligned: undo the receipt's rotation.
-    const a = -receiptAngle(r);
-    ctx.translate((EX.x * Math.cos(a) - EX.y * Math.sin(a)) * d / s, (EX.x * Math.sin(a) + EX.y * Math.cos(a)) * d / s);
+    ctx.translate(ex * d, ey * d);
     receiptPath(ctx, w, h);
     ctx.fill();
     ctx.stroke();
@@ -190,7 +344,7 @@ function drawReceipt(ctx, r) {
   for (const f of r.items) {
     bar(left, y, inner * f, 5 * k);
     bar(right - inner * 0.18, y, inner * 0.18, 5 * k);
-    y += 13 * k;
+    y += LINE_H * k;
   }
   rule(y);
   y += 22 * k;
@@ -216,7 +370,7 @@ function drawReceipt(ctx, r) {
 function hitReceipt(mx, my) {
   for (let i = receipts.length - 1; i >= 0; i--) {
     const r = receipts[i];
-    const a = -receiptAngle(r);
+    const a = -r.ang;
     const s = receiptScale(r);
     const dx = mx - r.x;
     const dy = my - r.y;
@@ -231,25 +385,38 @@ function hitReceipt(mx, my) {
 
 function cashIn(r) {
   receipts = receipts.filter((q) => q !== r);
-  const n = constrain(Math.round(r.total * COINS_PER_DOLLAR) + 6, 9, 26);
-  fireCoins(r.x, r.y, n, 1, Math.PI, true);
+  const t = totalT(r.total);
+  // Bigger totals: bigger coins, and a few more of them.
+  const n = Math.round(lerp(8, 18, t));
+  fireCoins(r.x, r.y, n, lerp(0.85, 1.1, t), lerp(COIN_Z[0], COIN_Z[1], t));
   rings.push({ x: r.x, y: r.y, born: clock, size: Math.max(r.w, r.h) });
   pending.push({ at: clock + RESPAWN_DELAY, awayFrom: { x: r.x, y: r.y } });
+  // The blast shoves the neighbours.
+  for (const q of receipts) {
+    const dx = q.x - r.x;
+    const dy = q.y - r.y;
+    const d = Math.hypot(dx, dy) || 1;
+    if (d < SHOVE_R) {
+      const f = SHOVE * (1 - d / SHOVE_R);
+      q.vx += (dx / d) * f;
+      q.vy += (dy / d) * f;
+      q.av += random(-2.5, 2.5) * (1 - d / SHOVE_R);
+    }
+  }
 }
 
 // ---------- coins ----------
 
-// Shots out of (x, y). spread: half-angle around straight up. radial: a burst
-// in every direction with an upward kick, rather than a fan.
-function fireCoins(x, y, n, power, spread, radial) {
+// A burst out of (x, y) in every direction with an upward kick. size: coin z.
+function fireCoins(x, y, n, power, size) {
   for (let i = 0; i < n; i++) {
-    const a = radial ? random(TWO_PI) : -HALF_PI + random(-spread, spread);
-    const v = (radial ? random(300, 950) : random(700, 1200)) * power;
+    const a = random(TWO_PI);
+    const v = random(300, 950) * power;
     coins.push({
       x, y,
       vx: Math.cos(a) * v,
-      vy: Math.sin(a) * v - (radial ? random(450, 850) : 0),
-      z: random(0.55, 1.0),
+      vy: Math.sin(a) * v - random(450, 850) * power,
+      z: size * random(0.88, 1.1),
       a: random(TWO_PI),
       spin: random([-1, 1]) * random(7, 15),
       tilt: random([-1, 1]) * random(0.35, 0.95),
@@ -271,7 +438,7 @@ function stepCoins(dt) {
     c.a += c.spin * dt;
     c.roll += c.rollSpeed * dt;
   }
-  coins = coins.filter((c) => c.y < height + 200);
+  coins = coins.filter((c) => c.y < height + 260);
 }
 
 // ---------- loop ----------
@@ -281,7 +448,7 @@ function mousePressed() {
   if (r) {
     cashIn(r);
   } else {
-    fireCoins(mouseX, mouseY, 2, 0.8, 0.5, false);
+    fireCoins(mouseX, mouseY, 2, 0.7, 0.6);
   }
 }
 
@@ -295,7 +462,10 @@ function draw() {
     }
     return true;
   });
-  stepReceipts(dt);
+  // Substeps keep fast knocks from tunnelling.
+  for (let i = 0; i < 3; i++) {
+    stepReceipts(dt / 3);
+  }
   stepCoins(dt);
   document.body.style.cursor = hitReceipt(mouseX, mouseY) ? 'pointer' : 'default';
 
@@ -303,7 +473,7 @@ function draw() {
   const ctx = drawingContext;
   receipts.forEach((r) => drawReceipt(ctx, r));
 
-  // Burst ring: a black outline that flies out and thins away.
+  // Burst ring: a thick black outline that snaps out and thins away.
   const RING = 0.28;
   rings = rings.filter((g) => clock - g.born < RING);
   for (const g of rings) {
