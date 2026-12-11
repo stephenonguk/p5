@@ -837,7 +837,7 @@ function stepCoins(dt) {
     coins = coins.filter((c) => c.age > 0);
   }
   const amountEl = document.getElementById('amount');
-  const amount = amountEl ? parseFloat(amountEl.value) : 0.1;
+  const amount = amountEl ? parseFloat(amountEl.value) : 0;
   const target = lerp(COINS_MIN, COINS_MAX, amount);
   if (throwing && !wasRaining) {
     // Opening burst: a handful chucked up together.
