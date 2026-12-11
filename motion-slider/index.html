@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Motion scale</title>
+  <link rel="icon" href="glyph.svg">
+  <link rel="preload" href="lausanne-400.woff2" as="font" type="font/woff2" crossorigin>
+  <style>
+    /* Ramp Brand Library (deck templates): TWK Lausanne 400, white page,
+       near-black type, hushed type at 50%, warm gray-1 panels. */
+    @font-face {
+      font-family: "Lausanne";
+      src: local("TWK Lausanne"), local("TWKLausanne-400"), url("lausanne-400.woff2") format("woff2");
+      font-weight: 400;
+      font-display: swap;
+    }
+    :root {
+      --type: #0c0a08;
+      --hushed: #0c0a0880;
+      --gray-1: #f3f0ea;
+      --white: #ffffff;
+      --radius: 10.667px;
+      --pad: 32px;
+      --segments: 4;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      background: var(--white);
+      color: var(--type);
+      font-family: "Lausanne", "Helvetica Neue", Arial, sans-serif;
+      font-weight: 400;
+      -webkit-font-smoothing: antialiased;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      min-height: 100%;
+    }
+
+    header { padding: var(--pad) var(--pad) 0; }
+    h1 {
+      margin: 0;
+      font-weight: 400;
+      font-size: 40px;
+      line-height: 44px;
+      letter-spacing: -0.48px;
+    }
+    .sub {
+      margin: 8px 0 0;
+      font-size: 20px;
+      line-height: 26px;
+      letter-spacing: -0.2px;
+      color: var(--hushed);
+    }
+
+    main {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 36px;
+      padding: 28px var(--pad);
+      min-height: 0;
+    }
+    .stage-wrap {
+      /* 16:9, as big as fits under the header and above the slider */
+      width: min(100%, calc((100vh - 360px) * 16 / 9), 1216px);
+    }
+    .stage {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      border-radius: var(--radius);
+      overflow: hidden;
+      background: var(--gray-1);
+    }
+    .stage video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0;
+      will-change: opacity;
+    }
+    .now {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-top: 14px;
+      font-size: 16px;
+      line-height: 20px;
+      letter-spacing: -0.16px;
+    }
+    .now .num { color: var(--hushed); font-variant-numeric: tabular-nums; }
+
+    /* Slider */
+    .ends {
+      display: flex;
+      justify-content: space-between;
+      font-size: 20px;
+      line-height: 26px;
+      letter-spacing: -0.2px;
+      color: var(--hushed);
+      margin-bottom: 14px;
+    }
+    .track {
+      position: relative;
+      height: 28px;
+      touch-action: none;
+      cursor: pointer;
+    }
+    .segs {
+      position: absolute;
+      left: 0; right: 0; top: 50%;
+      height: 6px;
+      transform: translateY(-50%);
+      display: grid;
+      grid-template-columns: repeat(var(--segments), 1fr);
+      gap: 4px;
+    }
+    .seg {
+      border-radius: 999px;
+      background: var(--gray-1);
+      overflow: hidden;
+      position: relative;
+    }
+    .seg i {
+      position: absolute;
+      inset: 0;
+      background: var(--type);
+      transform-origin: left;
+      transform: scaleX(0);
+    }
+    .thumb {
+      position: absolute;
+      top: 50%;
+      left: 0;
+      width: 28px;
+      height: 28px;
+      margin: -14px 0 0 -14px;
+      border-radius: 999px;
+      background: var(--white);
+      border: 1.5px solid var(--type);
+      box-shadow: 0 1px 2px #0c0a0814, 0 4px 12px #0c0a0814;
+      transition: transform .15s;
+    }
+    .track:active .thumb, .track.drag .thumb { transform: scale(1.12); }
+    .track:focus-visible { outline: none; }
+    .track:focus-visible .thumb { box-shadow: 0 0 0 4px var(--gray-1), 0 0 0 5.5px var(--type); }
+    .labels {
+      display: grid;
+      grid-template-columns: repeat(var(--segments), 1fr);
+      gap: 4px;
+      margin-top: 12px;
+      font-size: 13px;
+      line-height: 16px;
+      color: var(--hushed);
+    }
+    .labels button {
+      all: unset;
+      cursor: pointer;
+      text-align: center;
+      transition: color .2s;
+    }
+    .labels button[aria-current="true"] { color: var(--type); }
+
+    footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0 var(--pad) 16px;
+    }
+    .glyph {
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      background: var(--gray-1);
+      display: grid;
+      place-items: center;
+      padding: 0 1px 2px 0;
+    }
+    .glyph img { display: block; width: 12px; height: 12px; }
+    .legal {
+      font-size: 9.333px;
+      line-height: 13.333px;
+      color: var(--hushed);
+    }
+
+    @media (max-width: 700px) {
+      :root { --pad: 20px; }
+      h1 { font-size: 28px; line-height: 32px; }
+      .sub, .ends { font-size: 16px; line-height: 20px; }
+      .stage-wrap { width: 100%; }
+      .labels { font-size: 11px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Motion scale</h1>
+    <p class="sub">Drag from low touch to high touch.</p>
+  </header>
+
+  <main>
+    <div class="stage-wrap">
+      <div class="stage" id="stage"></div>
+      <div class="now"><span id="name"></span><span class="num" id="num"></span></div>
+    </div>
+
+    <div class="stage-wrap scale">
+      <div class="ends"><span>Low</span><span>High</span></div>
+      <div class="track" id="track" role="slider" tabindex="0"
+           aria-label="Motion scale" aria-valuemin="0" aria-valuemax="100">
+        <div class="segs" id="segs"></div>
+        <div class="thumb" id="thumb"></div>
+      </div>
+      <div class="labels" id="labels"></div>
+    </div>
+  </main>
+
+  <footer>
+    <div class="glyph"><img src="glyph.svg" alt="Ramp" width="12" height="12"></div>
+    <div class="legal">Confidential. Not for unauthorized distribution.</div>
+  </footer>
+
+  <script>
+    // Lowest touch first. Each takes an equal share of the slider.
+    // 720p H.264, no audio, ~2-3MB each (videos/, with a poster frame each).
+    const VIDEOS = [
+      { name: 'Bot Board', file: '01_bot-board' },
+      { name: 'Stack short demo', file: '02_stack-demo' },
+      { name: 'Glass UI hero film', file: '03_glass-ui' },
+      { name: 'Inspect brand film', file: '04_inspect-film' },
+    ];
+    const N = VIDEOS.length;
+    const FADE = 0.05; // half-width of the crossfade either side of a boundary
+
+    const stage = document.getElementById('stage');
+    const track = document.getElementById('track');
+    const thumb = document.getElementById('thumb');
+    const segs = document.getElementById('segs');
+    const labels = document.getElementById('labels');
+    const nameEl = document.getElementById('name');
+    const numEl = document.getElementById('num');
+    document.documentElement.style.setProperty('--segments', N);
+
+    const pad = (n) => String(n).padStart(2, '0');
+    const vids = VIDEOS.map((v, i) => {
+      const el = document.createElement('video');
+      el.src = `videos/${v.file}.mp4`;
+      el.poster = `videos/${v.file}.jpg`;
+      el.muted = true;
+      el.loop = true;
+      el.playsInline = true;
+      el.preload = 'auto'; // small enough to have all four ready
+      el.setAttribute('aria-label', v.name);
+      stage.appendChild(el);
+      const seg = document.createElement('div');
+      seg.className = 'seg';
+      seg.innerHTML = '<i></i>';
+      segs.appendChild(seg);
+      const b = document.createElement('button');
+      b.textContent = `${pad(i + 1)} ${v.name}`;
+      b.addEventListener('click', () => glide(centre(i)));
+      labels.appendChild(b);
+      return el;
+    });
+    const fills = [...segs.querySelectorAll('i')];
+    const buttons = [...labels.children];
+
+    const centre = (i) => (i + 0.5) / N;
+    const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+    let value = centre(0);
+    let shown = -1;
+
+    function render() {
+      thumb.style.left = `${value * 100}%`;
+      track.setAttribute('aria-valuenow', Math.round(value * 100));
+      // Fill each segment up to the thumb.
+      fills.forEach((f, i) => {
+        f.style.transform = `scaleX(${Math.min(1, Math.max(0, value * N - i))})`;
+      });
+      // Stacked low to high: each video fades in over the one below as you
+      // cross into its section, so the one you're leaving fades out.
+      let top = 0;
+      vids.forEach((el, i) => {
+        const a = i === 0 ? 1 : smooth(i / N - FADE, i / N + FADE, value);
+        el.style.opacity = a;
+        if (a > 0) top = i;
+      });
+      vids.forEach((el, i) => {
+        // Only the top video and the one showing through it need to play.
+        const needed = i === top || (i === top - 1 && Number(vids[top].style.opacity) < 1);
+        if (needed) {
+          if (el.paused) el.play().catch(() => {});
+        } else if (!el.paused) el.pause();
+      });
+
+      const cur = Math.min(N - 1, Math.floor(value * N));
+      if (cur !== shown) {
+        shown = cur;
+        nameEl.textContent = VIDEOS[cur].name;
+        numEl.textContent = `${pad(cur + 1)} / ${pad(N)}`;
+        track.setAttribute('aria-valuetext', `${VIDEOS[cur].name}, ${cur + 1} of ${N}`);
+        buttons.forEach((b, i) => b.setAttribute('aria-current', i === cur));
+      }
+    }
+
+    // Dragging
+    const at = (e) => {
+      const r = track.getBoundingClientRect();
+      return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    };
+    let anim = null;
+    track.addEventListener('pointerdown', (e) => {
+      cancelAnimationFrame(anim);
+      track.setPointerCapture(e.pointerId);
+      track.classList.add('drag');
+      value = at(e);
+      render();
+    });
+    track.addEventListener('pointermove', (e) => {
+      if (!track.hasPointerCapture(e.pointerId)) return;
+      value = at(e);
+      render();
+    });
+    const release = () => {
+      track.classList.remove('drag');
+      // Settle into the middle of the section it's in, so it never rests mid-fade.
+      glide(centre(Math.min(N - 1, Math.floor(value * N))));
+    };
+    track.addEventListener('pointerup', release);
+    track.addEventListener('pointercancel', release);
+
+    // Arrow keys step a section; Home and End jump to the ends.
+    track.addEventListener('keydown', (e) => {
+      const cur = Math.min(N - 1, Math.floor(value * N));
+      const to = { ArrowRight: cur + 1, ArrowUp: cur + 1, ArrowLeft: cur - 1, ArrowDown: cur - 1, Home: 0, End: N - 1 }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      glide(centre(Math.min(N - 1, Math.max(0, to))));
+    });
+
+    function glide(to) {
+      cancelAnimationFrame(anim);
+      const from = value;
+      const t0 = performance.now();
+      const dur = 200 + Math.abs(to - from) * 900;
+      const step = (now) => {
+        const t = Math.min(1, (now - t0) / dur);
+        const e = 1 - Math.pow(1 - t, 3);
+        value = from + (to - from) * e;
+        render();
+        if (t < 1) anim = requestAnimationFrame(step);
+      };
+      anim = requestAnimationFrame(step);
+    }
+
+    render();
+  </script>
+</body>
+</html>
