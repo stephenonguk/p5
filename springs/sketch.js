@@ -1,7 +1,8 @@
-// Coin Grid: a mesh of spinning coins on springs. Each coin is sprung to its
+// Coin Grid: a mesh of coins on springs. Each coin is sprung to its
 // home and to its four neighbours, so a shove ripples outward through the grid.
 // A Ramp logo (flat black) chases the cursor on its own loose spring and
-// ploughs through them; a click sends a shockwave out from the logo. The logo
+// ploughs through them, spinning them away as it passes; a click sends a
+// shockwave out from the logo. The logo
 // clears a round hole in the field: nothing gets inside a circle that wraps
 // the whole logo, so no coin ever touches it.
 //
@@ -19,8 +20,13 @@ const R = 17;            // coin radius, px
 
 // Coins
 const COIN_TILT = 0.4;   // flip axis tipped towards you, so the edge reads mid-turn
-const SPIN = 1.6;        // radians per second at rest
-const SPIN_KICK = 0.012; // extra spin per px/s of the coin's own speed
+// Coins sit still, face-on, until the logo (or a click's shockwave) shoves
+// them: then they spin away from it, coins on its left one way and on its
+// right the other, and friction brings them back to rest face-on.
+const SPIN_GAIN = 0.17;  // spin (rad/s²) per px/s of logo speed, right next to it
+const WAVE_SPIN = 1.4;   // shockwave spin (x34 rad/s² at full strength)
+const SPIN_FRICTION = 0.18; // share of spin left after a second
+const SETTLE = 14;       // pull back to the nearest face-on angle
 const SPIN_FRAMES = 48;  // pre-rendered frames for one full turn
 let spinFrames = null;   // { sheet, cell, cols, half, pd } once the coin is rendered
 
@@ -93,8 +99,7 @@ function build() {
     for (let i = 0; i < cols; i++) {
       const hx = ox + i * GAP;
       const hy = oy + j * GAP;
-      // Start angles run in a diagonal wave, so the field turns like a ripple.
-      dots.push({ hx, hy, x: hx, y: hy, vx: 0, vy: 0, fx: 0, fy: 0, a: (i + j) * 0.45, nb: null });
+      dots.push({ hx, hy, x: hx, y: hy, vx: 0, vy: 0, fx: 0, fy: 0, a: 0, w: 0, tw: 0, nb: null });
     }
   }
   // Each coin's up/down/left/right neighbours, worked out once.
@@ -204,10 +209,15 @@ function stepDots(dt) {
     const dx = d.x - logo.x;
     const dy = d.y - logo.y;
     const dist = Math.hypot(dx, dy) || 1;
+    let tw = 0; // spin torque this step
     if (dist < PUSH_R) {
       const k = Math.pow(1 - dist / PUSH_R, 2) * (PUSH + sp * WAKE);
       fx += (dx / dist) * k;
       fy += (dy / dist) * k;
+      // Spin away from the logo as it goes past: faster and closer spins
+      // harder, a logo sitting still spins nothing. Which side of it the coin
+      // is on sets the direction.
+      tw += Math.sign(dx || 1) * Math.pow(1 - dist / PUSH_R, 2) * sp * SPIN_GAIN;
     }
     for (const w of waves) {
       const wx = d.hx - w.x;
@@ -218,16 +228,27 @@ function stepDots(dt) {
         const k = band * WAVE * Math.max(0, 1 - w.r / 1100);
         fx += (wx / wd) * k;
         fy += (wy / wd) * k;
+        tw += Math.sign(wx || 1) * (k / PUSH) * 34 * WAVE_SPIN;
       }
     }
     d.fx = fx;
     d.fy = fy;
+    d.tw = tw;
   }
+  const keep = Math.pow(SPIN_FRICTION, dt);
   for (const d of dots) {
     d.vx += d.fx * dt;
     d.vy += d.fy * dt;
     d.x += d.vx * dt;
     d.y += d.vy * dt;
+    // Spin: shoves add to it, friction bleeds it off, and once it's slow the
+    // coin is drawn back to the nearest face-on angle (front or back).
+    const rest = Math.round(d.a / PI) * PI;
+    // Near rest, extra damping stops it rocking back and forth (fast spins
+    // keep only the light friction, so they still carry).
+    const brake = Math.abs(d.w) < 2.5 ? 2 * Math.sqrt(SETTLE) * d.w : 0;
+    d.w = (d.w + (d.tw + (rest - d.a) * SETTLE - brake) * dt) * keep;
+    d.a += d.w * dt;
     // Soft leash: past MAX_SHIFT the dot is eased back, so the grid never tangles.
     // The logo collision runs after it, so the logo still wins where they touch.
     const ux = d.x - d.hx;
@@ -259,11 +280,8 @@ function draw() {
   }
   background(BG);
 
-  // Coins: each turns steadily, faster while it's being shoved, and shows the
-  // pre-rendered frame for its angle. Top row first, so crowded coins stack.
-  for (const d of dots) {
-    d.a += (SPIN + Math.hypot(d.vx, d.vy) * SPIN_KICK) * dt;
-  }
+  // Coins: each shows the pre-rendered frame for its angle. Top row first,
+  // so crowded coins stack.
   if (spinFrames) {
     // Straight copies from the sheet in device pixels, snapped to whole pixels
     // so nothing gets resampled.
