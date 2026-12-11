@@ -1,4 +1,4 @@
-// Springy Grid: a mesh of spinning coins on springs. Each coin is sprung to its
+// Coin Grid: a mesh of spinning coins on springs. Each coin is sprung to its
 // home and to its four neighbours, so a shove ripples outward through the grid.
 // A Ramp logo (flat black) chases the cursor on its own loose spring and
 // ploughs through them; a click sends a shockwave out from the logo. The logo
@@ -7,7 +7,10 @@
 //
 // The coins are the Bills coin (lib/coin.js). Drawing hundreds of them every
 // frame would be too slow, so one coin's full spin is rendered once at load
-// into a strip of frames, and each coin just shows the frame for its angle.
+// into a single sprite sheet, and each coin just copies the frame for its
+// angle. One sheet (not a canvas per frame) keeps the GPU from switching
+// textures hundreds of times a frame. Each coin's neighbours are worked out
+// once, so the physics makes no garbage while it runs.
 
 const INK = '#000';
 const BG = '#F2F5F9';
@@ -19,7 +22,7 @@ const COIN_TILT = 0.4;   // flip axis tipped towards you, so the edge reads mid-
 const SPIN = 1.6;        // radians per second at rest
 const SPIN_KICK = 0.012; // extra spin per px/s of the coin's own speed
 const SPIN_FRAMES = 48;  // pre-rendered frames for one full turn
-let spinFrames = null;   // [{ img, half }] once the coin is rendered
+let spinFrames = null;   // { sheet, cell, cols, half, pd } once the coin is rendered
 
 // Dots
 const HOME = 48;        // pull back to home
@@ -62,21 +65,22 @@ function setup() {
   document.fonts.load('100px Pirata').then(() => (spinFrames = renderSpin()));
 }
 
-// One coin's spin, as SPIN_FRAMES little canvases at screen resolution.
+// One coin's spin as a sprite sheet: SPIN_FRAMES cells at screen resolution.
 function renderSpin() {
-  const pd = Math.max(2, pixelDensity());
+  const pd = pixelDensity();
   const half = R + 8; // room for the edge when it's side-on
-  const frames = [];
+  const cell = Math.ceil(half * 2 * pd); // device px per cell
+  const cols = 8;
+  const sheet = document.createElement('canvas');
+  sheet.width = cell * cols;
+  sheet.height = cell * Math.ceil(SPIN_FRAMES / cols);
+  const g = sheet.getContext('2d');
   for (let f = 0; f < SPIN_FRAMES; f++) {
-    const cv = document.createElement('canvas');
-    cv.width = cv.height = Math.ceil(half * 2 * pd);
-    const g = cv.getContext('2d');
-    g.scale(pd, pd);
+    g.setTransform(pd, 0, 0, pd, (f % cols) * cell, Math.floor(f / cols) * cell);
     Coin.draw(g, { x: half, y: half, z: 1, a: (f / SPIN_FRAMES) * TWO_PI, tilt: COIN_TILT, roll: 0 },
-      R / Coin.R, { line: 2.2, reeds: 28 });
-    frames.push(cv);
+      R / Coin.R, { line: 2.2, reeds: 28, flat: true });
   }
-  return { frames, half };
+  return { sheet, cell, cols, half, pd };
 }
 
 function build() {
@@ -90,7 +94,18 @@ function build() {
       const hx = ox + i * GAP;
       const hy = oy + j * GAP;
       // Start angles run in a diagonal wave, so the field turns like a ripple.
-      dots.push({ hx, hy, x: hx, y: hy, vx: 0, vy: 0, a: (i + j) * 0.45 });
+      dots.push({ hx, hy, x: hx, y: hy, vx: 0, vy: 0, fx: 0, fy: 0, a: (i + j) * 0.45, nb: null });
+    }
+  }
+  // Each coin's up/down/left/right neighbours, worked out once.
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const nb = [];
+      if (i + 1 < cols) nb.push(dots[j * cols + i + 1]);
+      if (i > 0) nb.push(dots[j * cols + i - 1]);
+      if (j + 1 < rows) nb.push(dots[(j + 1) * cols + i]);
+      if (j > 0) nb.push(dots[(j - 1) * cols + i]);
+      dots[j * cols + i].nb = nb;
     }
   }
 }
@@ -162,54 +177,51 @@ function collideLogo(d) {
 
 function stepDots(dt) {
   const sp = Math.hypot(logo.vx, logo.vy);
-  waves.forEach((w) => (w.r += 1100 * dt));
-  waves = waves.filter((w) => w.r < Math.hypot(width, height));
-  const at = (i, j) => dots[j * cols + i];
+  for (const w of waves) {
+    w.r += 1100 * dt;
+  }
+  if (waves.length && waves[0].r > Math.hypot(width, height)) {
+    waves = waves.filter((w) => w.r < Math.hypot(width, height));
+  }
 
-  for (let j = 0; j < rows; j++) {
-    for (let i = 0; i < cols; i++) {
-      const d = at(i, j);
-      const ux = d.x - d.hx;
-      const uy = d.y - d.hy;
-      let fx = -HOME * ux - DAMP * d.vx;
-      let fy = -HOME * uy - DAMP * d.vy;
-      // Neighbours: pulled towards their average displacement.
-      let n = 0;
-      let ax = 0;
-      let ay = 0;
-      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const e = i + di >= 0 && i + di < cols && j + dj >= 0 && j + dj < rows && at(i + di, j + dj);
-        if (e) {
-          ax += e.x - e.hx;
-          ay += e.y - e.hy;
-          n++;
-        }
-      }
-      fx += COUPLE * (ax / n - ux);
-      fy += COUPLE * (ay / n - uy);
-      // The logo ploughs through: pushed away, harder the faster it moves.
-      const dx = d.x - logo.x;
-      const dy = d.y - logo.y;
-      const dist = Math.hypot(dx, dy) || 1;
-      if (dist < PUSH_R) {
-        const k = Math.pow(1 - dist / PUSH_R, 2) * (PUSH + sp * WAKE);
-        fx += (dx / dist) * k;
-        fy += (dy / dist) * k;
-      }
-      for (const w of waves) {
-        const wx = d.hx - w.x;
-        const wy = d.hy - w.y;
-        const wd = Math.hypot(wx, wy) || 1;
-        const band = 1 - Math.abs(wd - w.r) / 70;
-        if (band > 0) {
-          const k = band * WAVE * Math.max(0, 1 - w.r / 1100);
-          fx += (wx / wd) * k;
-          fy += (wy / wd) * k;
-        }
-      }
-      d.fx = fx;
-      d.fy = fy;
+  for (let q = 0; q < dots.length; q++) {
+    const d = dots[q];
+    const ux = d.x - d.hx;
+    const uy = d.y - d.hy;
+    let fx = -HOME * ux - DAMP * d.vx;
+    let fy = -HOME * uy - DAMP * d.vy;
+    // Neighbours: pulled towards their average displacement.
+    const nb = d.nb;
+    let ax = 0;
+    let ay = 0;
+    for (let e = 0; e < nb.length; e++) {
+      ax += nb[e].x - nb[e].hx;
+      ay += nb[e].y - nb[e].hy;
     }
+    fx += COUPLE * (ax / nb.length - ux);
+    fy += COUPLE * (ay / nb.length - uy);
+    // The logo ploughs through: pushed away, harder the faster it moves.
+    const dx = d.x - logo.x;
+    const dy = d.y - logo.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    if (dist < PUSH_R) {
+      const k = Math.pow(1 - dist / PUSH_R, 2) * (PUSH + sp * WAKE);
+      fx += (dx / dist) * k;
+      fy += (dy / dist) * k;
+    }
+    for (const w of waves) {
+      const wx = d.hx - w.x;
+      const wy = d.hy - w.y;
+      const wd = Math.hypot(wx, wy) || 1;
+      const band = 1 - Math.abs(wd - w.r) / 70;
+      if (band > 0) {
+        const k = band * WAVE * Math.max(0, 1 - w.r / 1100);
+        fx += (wx / wd) * k;
+        fy += (wy / wd) * k;
+      }
+    }
+    d.fx = fx;
+    d.fy = fy;
   }
   for (const d of dots) {
     d.vx += d.fx * dt;
@@ -253,13 +265,24 @@ function draw() {
     d.a += (SPIN + Math.hypot(d.vx, d.vy) * SPIN_KICK) * dt;
   }
   if (spinFrames) {
+    // Straight copies from the sheet in device pixels, snapped to whole pixels
+    // so nothing gets resampled.
     const ctx = drawingContext;
-    const { frames, half } = spinFrames;
-    const n = frames.length;
-    for (const d of dots) {
+    const { sheet, cell, cols: sc, half, pd } = spinFrames;
+    const n = SPIN_FRAMES;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    for (let q = 0; q < dots.length; q++) {
+      const d = dots[q];
+      const x = Math.round((d.x - half) * pd);
+      const y = Math.round((d.y - half) * pd);
+      if (x > width * pd || y > height * pd || x < -cell || y < -cell) {
+        continue;
+      }
       const f = ((Math.round((d.a / TWO_PI) * n) % n) + n) % n;
-      ctx.drawImage(frames[f], d.x - half, d.y - half, half * 2, half * 2);
+      ctx.drawImage(sheet, (f % sc) * cell, Math.floor(f / sc) * cell, cell, cell, x, y, cell, cell);
     }
+    ctx.restore();
   }
 
   drawLogo();

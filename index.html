@@ -5,10 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
   <title>Stephen's Playground</title>
+  <!-- Fonts are trimmed to the characters used (see fonts/README). The demos
+       load p5 from jsdelivr, so open that connection early. -->
+  <link rel="preload" href="fonts/InterVariable-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <style>
     @font-face {
       font-family: "InterV";
-      src: url("fonts/InterVariable.ttf") format("truetype");
+      src: url("fonts/InterVariable-latin.woff2") format("woff2");
       font-weight: 100 900;
       font-display: block;
     }
@@ -177,7 +181,7 @@
 <body>
   <header>
     <h1 class="wordmark">
-      <img class="avatar" src="avatar.png" alt="" width="345" height="300" title="Stephen's Playground" onerror="this.hidden = true">
+      <img class="avatar" src="avatar.png" alt="" width="207" height="180" title="Stephen's Playground" onerror="this.hidden = true">
       <span class="sr-only">Stephen's Playground</span>
     </h1>
     <div class="tools">
@@ -223,8 +227,9 @@
         bg: '#E4F222',
       },
       {
-        slug: 'springs',
-        title: 'Springy Grid',
+        slug: 'coins',
+        aliases: ['springs'], // old link
+        title: 'Coin Grid',
         how: 'Steer the Ramp logo through the coins. Click to shove them.',
         src: 'springs/',
         bg: '#F2F5F9',
@@ -233,7 +238,7 @@
         slug: 'blaster',
         aliases: ['confetti'], // old link
         title: 'Receipt Blaster',
-        how: '60 seconds. Blast receipts before they go overdue. Leave the fraud ones alone.',
+        how: '30 seconds. Blast receipts before they go overdue. Leave the fraud ones alone.',
         src: 'blaster/',
         bg: '#FFFFFF',
       },

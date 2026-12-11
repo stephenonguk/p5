@@ -13,7 +13,7 @@
 // in: blast it and you pay it; leave it and it's stamped BLOCKED and puffs
 // away free.
 //
-// It's a 60-second round. The clock (bottom right) starts on your first
+// It's a 30-second round. The clock (bottom right) starts on your first
 // click; nothing counts down before that. When time's up, every receipt goes
 // up in smoke at once and a card shows what you ended on. Click to go again.
 
@@ -41,7 +41,7 @@ const SHOVE_R = 480;         // a burst shoves receipts within this far
 const SHOVE = 520;
 
 // Losing money
-const DUE = [8, 12];         // seconds a receipt has before it's overdue
+const DUE = [5, 8];          // seconds a receipt has before it's overdue
 const LATE_FEE = 0.5;        // share of an overdue receipt's total you lose
 const FRAUD_CHANCE = 0.2;    // share of receipts that are fraud
 const STAMP_TIME = 0.42;     // seconds an OVERDUE / BLOCKED stamp shows before it puffs
@@ -69,7 +69,7 @@ const aim = { shown: false, kick: 0, kv: 0, lean: 0 };
 let blasts = [];             // blast lines: { x, y, born }
 
 // The round.
-const GAME_TIME = 60;        // seconds
+const GAME_TIME = 30;        // seconds
 const REPLAY_LOCK = 0.9;     // seconds after time's up before a click restarts
 const game = { phase: 'ready', start: 0, overAt: 0, lastSec: GAME_TIME, pop: 0, pv: 0, rect: null };
 
@@ -91,7 +91,8 @@ function setup() {
 }
 
 function receiptCount() {
-  return width * height > 900000 ? 4 : width * height > 400000 ? 3 : 2;
+  // About one receipt per 140,000 px² of stage: 6 on a laptop, 3 on a phone.
+  return constrain(Math.round((width * height) / 140000), 3, 7);
 }
 
 // 0 for the smallest total, 1 for the biggest.
@@ -115,15 +116,23 @@ function makeReceipt(awayFrom) {
   for (let t = 0; t < 40; t++) {
     const x = random(Math.min(m, width / 2), Math.max(width - m, width / 2));
     const y = random(Math.min(m, height / 2), Math.max(height - m, height / 2));
-    let score = Infinity;
+    let clear = Infinity; // how far this spot is from anything in the way
     for (const r of receipts) {
-      score = Math.min(score, Math.hypot(r.x - x, r.y - y) - Math.hypot(r.w, r.h) / 2);
+      clear = Math.min(clear, Math.hypot(r.x - x, r.y - y) - Math.hypot(r.w, r.h) / 2);
     }
     if (awayFrom) {
-      score = Math.min(score, Math.hypot(awayFrom.x - x, awayFrom.y - y));
+      clear = Math.min(clear, Math.hypot(awayFrom.x - x, awayFrom.y - y));
     }
-    if (score > bestScore) {
-      bestScore = score;
+    // Keep clear of the score and clock chips.
+    for (const b of [score.rect, game.rect]) {
+      if (b) {
+        const gx = Math.max(b.x0 - x, 0, x - b.x1);
+        const gy = Math.max(b.y0 - y, 0, y - b.y1);
+        clear = Math.min(clear, Math.hypot(gx, gy) - m);
+      }
+    }
+    if (clear > bestScore) {
+      bestScore = clear;
       best = { x, y };
     }
   }
@@ -650,6 +659,13 @@ function draw() {
     }
     return true;
   });
+  // Keep the field topped up (the right count can change with the window).
+  if (game.phase !== 'over') {
+    const live = receipts.filter((r) => !r.dying).length;
+    for (let i = live + pending.length; i < receiptCount(); i++) {
+      pending.push({ at: clock + 0.2 + (i - live) * 0.15, awayFrom: null });
+    }
+  }
   pending = pending.filter((p) => {
     if (game.phase === 'over') {
       return false;

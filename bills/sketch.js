@@ -71,7 +71,7 @@ const WEIGHT_REST = 500;
 const WEIGHT_BLOWN = 820;
 // The 3D type is built from real glyph outlines (static Inter ExtraBold), so each
 // extrusion wall knows which way it faces and can be lit.
-const BLOWN_FONT_FILE = '../fonts/Inter-ExtraBold.ttf';
+const BLOWN_FONT_FILE = '../fonts/Inter-ExtraBold-Paid.ttf'; // just P, a, i, d
 const TYPE_HIGHLIGHT = 9;   // width of the flat white highlight on lit edges
 
 // Each letter of "Paid" turns towards the cursor on its own spring, so the

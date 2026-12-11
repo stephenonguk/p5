@@ -45,7 +45,7 @@ if (!CHROME) {
 // Static server for the repo (loadFont needs http, not file://).
 const TYPES = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
-  '.ttf': 'font/ttf', '.otf': 'font/otf', '.css': 'text/css', '.json': 'application/json',
+  '.ttf': 'font/ttf', '.otf': 'font/otf', '.woff2': 'font/woff2', '.css': 'text/css', '.json': 'application/json',
 };
 const server = createServer(async (req, res) => {
   const p = path.join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname));
