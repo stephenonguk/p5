@@ -5,352 +5,274 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
   <title>Stephen's Playground</title>
-  <!-- Fonts are trimmed to the characters used (see fonts/README). The demos
-       load p5 from jsdelivr, so open that connection early. -->
-  <link rel="preload" href="fonts/InterVariable-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="icon" href="motion-slider/glyph.svg">
+  <link rel="preload" href="motion-slider/lausanne-400.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    // Old links went straight to a demo (…/#bills). Those now live in the Arcade.
+    function toArcade() {
+      var slug = location.hash.slice(1);
+      if (slug === 'rock') {
+        location.replace('rock/');
+      } else if (/^(bills|coins|springs|blaster|confetti)$/.test(slug)) {
+        location.replace('arcade/#' + slug);
+      }
+    }
+    toArcade();
+    window.addEventListener('hashchange', toArcade);
+  </script>
+  <link rel="stylesheet" href="lib/solar.css">
   <style>
-    @font-face {
-      font-family: "InterV";
-      src: url("fonts/InterVariable-latin.woff2") format("woff2");
-      font-weight: 100 900;
-      font-display: block;
-    }
-
-    /* The frame and controls are flat; 3D lives only in the demos. */
-    :root {
-      --paper: #F2F5F9;
-      --ink: #000;
-      --yellow: #E4F222;
-      --line: 4px;
-      --out: cubic-bezier(0.16, 1, 0.3, 1); /* expo out */
-      --gap: clamp(14px, 2.4vw, 28px);
-    }
+    /* Ramp Brand Library, "Solar system" collage: hard-edged blocks of warm
+       grey and Surface Black, white orbit lines, scattered dots, film grain,
+       small mono numerals. Solar yellow is kept for accents. */
     * { box-sizing: border-box; }
-    html, body { margin: 0; height: 100%; }
+    html, body { margin: 0; }
     body {
-      background: var(--paper);
-      color: var(--ink);
-      font: 500 16px/1.3 "InterV", system-ui, sans-serif;
+      background: var(--surface-gray);
+      color: var(--black);
+      font-family: var(--sans);
+      font-weight: 400;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+    a { color: inherit; text-decoration: none; }
+    .wrap { max-width: 1312px; width: 100%; margin: 0 auto; padding-inline: var(--pad); }
+
+    /* ---------- top bar ---------- */
+    .bar { display: flex; align-items: center; justify-content: space-between; padding-block: 20px; }
+    .bar .ramp { width: 26px; height: 26px; display: block; color: var(--black); }
+    /* Stephen as a Ramp user: avatar in a circle, name beside it. */
+    .me { display: flex; align-items: center; gap: 10px; font-size: 16px; letter-spacing: -0.16px; }
+    .face {
+      width: 36px; height: 36px; border-radius: 50%; overflow: hidden; flex: none;
+      background: var(--gray-2); display: grid; place-items: center;
+    }
+    .face img { width: 86%; height: auto; display: block; translate: 0 6%; }
+    .me small { display: block; color: var(--hushed); font-size: 13px; line-height: 16px; }
+
+    /* ---------- collage hero ---------- */
+    .collage {
       display: grid;
-      grid-template-rows: auto 1fr auto;
-      grid-template-columns: minmax(0, 1fr); /* never wider than the screen */
-      height: 100dvh;
-      padding: var(--gap) var(--gap) calc(var(--gap) + env(safe-area-inset-bottom));
-      gap: var(--gap);
-      overflow: hidden;
+      grid-template-columns: 5fr 7fr;
+      grid-template-rows: minmax(220px, 32vh) 72px;
+      margin-bottom: 16px;
     }
-    button, a { font: inherit; color: inherit; }
+    .block { position: relative; overflow: hidden; }
+    .ink {
+      background: var(--surface-black); color: var(--white);
+      display: flex; flex-direction: column; justify-content: space-between; gap: 24px;
+      padding: 24px;
+    }
+    .ink p { margin: 0; max-width: 16em; font-size: clamp(22px, 2.4vw, 32px); line-height: 1.1; letter-spacing: -0.02em; }
+    .ink .mono { color: var(--hushed-reverse); }
+    .orbits { background: var(--gray-3); grid-row: 1 / span 2; grid-column: 2; }
+    .dust { background: var(--gray-1); }
+    .orbits svg, .dust svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 
-    /* ---------- header ---------- */
-    header {
-      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    /* ---------- tiles ---------- */
+    main {
+      flex: 1;
+      display: grid;
+      /* Three across on desktop, two on tablets, one on phones. */
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      align-content: start;
+      padding-bottom: var(--pad);
     }
-    /* Plain black, set like the demo titles in the footer. */
-    .wordmark {
-      margin: 0;
-      display: flex; align-items: center; gap: 0.3em;
-      font-weight: 850;
-      font-size: clamp(30px, 4.4vw, 60px);
-      letter-spacing: -0.035em;
-      line-height: 1;
-      color: var(--ink);
-      white-space: nowrap;
-      user-select: none;
+    .tile { display: flex; flex-direction: column; background: var(--gray-1); outline-offset: 4px; }
+    .tile:focus-visible { outline: 2px solid var(--black); }
+    .art { position: relative; aspect-ratio: 16 / 10; overflow: hidden; isolation: isolate; }
+    .info { display: grid; grid-template-columns: auto 1fr auto; align-items: end; gap: 4px 14px; padding: 14px 16px 16px; }
+    .info .mono { align-self: start; padding-top: 6px; }
+    .info h2 { margin: 0; font-weight: 400; font-size: 20px; line-height: 24px; letter-spacing: -0.01em; }
+    .info p { margin: 4px 0 0; color: var(--hushed); font-size: 14px; line-height: 18px; letter-spacing: -0.1px; }
+    .go {
+      width: 32px; height: 32px; display: grid; place-items: center;
+      background: var(--surface-black); color: var(--white);
     }
-    /* Avatar: Stephen's sticker face, free-standing with its own outline. */
-    .avatar {
-      flex: none;
-      height: 1.3em; width: auto;
-      margin: -0.15em 0;
-      display: block;
-    }
-    .avatar[hidden] { display: none; }
-    /* Read out, not shown: the avatar stands in for the name. */
-    .sr-only {
-      position: absolute; width: 1px; height: 1px; overflow: hidden;
-      clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
-    }
-    .tools { display: flex; align-items: center; gap: 10px; }
-    .count {
-      font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 0.02em;
-      margin-right: 6px; white-space: nowrap;
-    }
-    .count b { font-weight: 850; }
+    .go svg { width: 16px; height: 16px; display: block; }
+    .tile:hover .go { background: var(--black); }
 
-    /* Chunky outlined buttons: grow a touch on hover, squash on press. */
-    .btn {
-      appearance: none; cursor: pointer;
-      display: inline-grid; place-items: center;
-      height: 44px; min-width: 44px; padding: 0 14px;
-      border: var(--line) solid var(--ink); border-radius: 999px;
-      background: #fff;
-      font-weight: 800; font-size: 15px; text-decoration: none;
-      transition: transform 0.25s var(--out), background 0.15s;
-      -webkit-tap-highlight-color: transparent;
+    /* Arcade: the first demo, live and hands-off, at desktop size scaled down. */
+    .arcade .art { background: var(--solar); }
+    .arcade-scale { position: absolute; inset: 0; transform-origin: 50% 50%; }
+    .rock .art { background: #ECECEA; }
+    .arcade iframe, .rock iframe {
+      position: absolute; top: 0; left: 0;
+      width: 1280px; height: 800px; border: 0;
+      transform-origin: 0 0; transform: scale(var(--s, 0.35));
+      pointer-events: none;
     }
-    .btn:hover { transform: scale(1.06); }
-    .btn:active { transform: scale(0.94); transition-duration: 0.05s; }
-    .btn:focus-visible { outline: 3px solid var(--yellow); outline-offset: 3px; }
-    .btn svg { width: 20px; height: 20px; display: block; }
-    .btn.icon { padding: 0; }
 
-    /* ---------- stage ---------- */
-    .stage {
-      position: relative; min-height: 0;
-      border: var(--line) solid var(--ink);
-      border-radius: 28px;
-      background: var(--ink);
-      overflow: hidden;
-      isolation: isolate;
-    }
-    .stage iframe {
-      position: absolute; inset: 0; width: 100%; height: 100%;
-      border: 0; display: block; background: var(--bg, #fff);
-      will-change: transform;
-    }
-    .stage .enter { animation: slide-in 0.9s var(--out) both; }
-    .stage .leave { animation: slide-out 0.9s var(--out) both; pointer-events: none; }
-    .stage.back .enter { animation-name: slide-in-back; }
-    .stage.back .leave { animation-name: slide-out-back; }
-    @keyframes slide-in { from { transform: translateX(100%); } }
-    @keyframes slide-out { to { transform: translateX(-35%); filter: brightness(0.6); } }
-    @keyframes slide-in-back { from { transform: translateX(-100%); } }
-    @keyframes slide-out-back { to { transform: translateX(35%); filter: brightness(0.6); } }
+    /* Motion Guidelines: a poster frame that plays on hover. */
+    .motion .art { background: var(--surface-black); }
+    .motion video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 
-    /* ---------- footer ---------- */
-    footer {
-      display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 12px 24px;
-    }
-    .info { min-width: 0; overflow: hidden; }
-    .title {
-      margin: 0; font-weight: 850; letter-spacing: -0.035em; line-height: 1;
-      font-size: clamp(30px, 4.4vw, 60px);
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-      padding-bottom: 0.08em;
-    }
-    .how {
-      margin: 8px 0 0; display: flex; align-items: center; gap: 8px;
-      font-weight: 600; font-size: 15px; opacity: 0.7; white-space: nowrap;
-      overflow: hidden; text-overflow: ellipsis;
-    }
-    .how svg { flex: none; width: 18px; height: 18px; }
-    .rise { animation: rise 0.7s var(--out) both; }
-    .how.rise { animation-delay: 0.06s; }
-    @keyframes rise { from { transform: translateY(70%); opacity: 0; } }
+    footer { padding-block: 24px calc(24px + env(safe-area-inset-bottom)); font-size: 14px; color: var(--hushed); }
 
-    .reel { display: flex; align-items: center; gap: 12px; }
-    .tabs {
-      display: flex; gap: 10px; list-style: none; margin: 0; padding: 4px 0 8px 8px;
-      overflow-x: auto; scrollbar-width: none;
+    @media (max-width: 900px) {
+      main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .collage { grid-template-columns: 1fr 1fr; }
     }
-    .tabs::-webkit-scrollbar { display: none; }
-    .tab { position: relative; }
-    .tab .btn { min-width: 52px; font-variant-numeric: tabular-nums; }
-    .tab .btn[aria-selected="true"] { background: var(--yellow); }
-    .tab .label {
-      position: absolute; bottom: calc(100% + 12px); left: 50%; translate: -50% 6px;
-      background: var(--ink); color: #fff; border-radius: 8px;
-      padding: 6px 10px; font-size: 13px; font-weight: 700; white-space: nowrap;
-      opacity: 0; pointer-events: none;
-      transition: opacity 0.15s, translate 0.35s var(--out);
-    }
-    .tab:hover .label { opacity: 1; translate: -50% 0; }
-
-    @media (max-width: 720px) {
-      :root { --line: 3px; }
-      .tools .optional { display: none; }
-      .wordmark { font-size: min(28px, 6.3vw); }
-      .count { display: none; } /* the yellow tab already says where you are */
-      footer { grid-template-columns: 1fr; }
-      .reel { justify-content: space-between; }
-      .tabs { flex: 1; }
-      .stage { border-radius: 20px; }
-      .btn { height: 40px; min-width: 40px; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .stage .enter, .stage .leave, .rise { animation-duration: 0.01s; }
+    @media (max-width: 560px) {
+      main { grid-template-columns: minmax(0, 1fr); }
+      .collage { grid-template-columns: 1fr; grid-template-rows: auto 180px 48px; }
+      .orbits { grid-row: 2; grid-column: 1; }
+      .ink { min-height: 180px; }
     }
   </style>
 </head>
 <body>
-  <header>
-    <h1 class="wordmark">
-      <img class="avatar" src="avatar.png" alt="" width="207" height="180" title="Stephen's Playground" onerror="this.hidden = true">
-      <span class="sr-only">Stephen's Playground</span>
-    </h1>
-    <div class="tools">
-      <span class="count" aria-live="polite"><b id="num">01</b> / <span id="total">01</span></span>
-      <a class="btn icon optional" id="open" href="#" target="_blank" rel="noopener" title="Open on its own" aria-label="Open on its own">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
-      </a>
-      <button class="btn icon" id="full" title="Full screen" aria-label="Full screen">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
-      </button>
-    </div>
-  </header>
+  <div class="grain" aria-hidden="true"></div>
 
-  <main class="stage" id="stage" aria-live="polite"></main>
+  <div class="wrap bar">
+    <a class="me" href="./">
+      <span class="face"><img src="avatar.png" alt="" width="207" height="180"></span>
+      <span>Stephen Ong<small>Playground</small></span>
+    </a>
+    <svg class="ramp" viewBox="0 0 19 19" role="img" aria-label="Ramp"><path fill="currentColor" d="M18.5447 17.2183V17.2887L8.44458 17.2923V17.2183C9.90099 16.3839 10.9063 15.534 11.8109 14.6459H15.9582L18.5447 17.2183ZM16.0422 3.87542L13.4821 1.32812H13.4077C13.4077 1.32812 13.4509 6.07536 9.15239 10.3929C4.9463 14.6185 0 14.628 0 14.628V14.702L2.60811 17.2935C2.60811 17.2935 7.48243 17.3424 11.7881 13.0583C16.0782 8.78857 16.0422 3.87542 16.0422 3.87542Z"/></svg>
+  </div>
 
-  <footer>
-    <div class="info">
-      <h2 class="title" id="title"></h2>
-      <p class="how" id="how"></p>
+  <h1 class="sr-only">Stephen's Playground</h1>
+
+  <section class="wrap" aria-label="Introduction">
+    <div class="collage">
+      <div class="block ink">
+        <span class="mono">00 / Playground</span>
+        <p>Experiments in motion and interaction.</p>
+      </div>
+      <div class="block orbits" aria-hidden="true"><svg id="orbits"></svg></div>
+      <div class="block dust" aria-hidden="true"><svg id="dust"></svg></div>
     </div>
-    <div class="reel">
-      <button class="btn icon" id="prev" aria-label="Previous demo" title="Previous (←)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
-      </button>
-      <ol class="tabs" id="tabs" role="tablist" aria-label="Demos"></ol>
-      <button class="btn icon" id="next" aria-label="Next demo" title="Next (→)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>
-      </button>
-    </div>
-  </footer>
+  </section>
+
+  <main class="wrap">
+    <a class="tile arcade" href="arcade/">
+      <div class="art">
+        <div class="arcade-scale">
+          <iframe src="bills/" title="Bills Bills Bills preview" tabindex="-1" aria-hidden="true" loading="lazy"></iframe>
+        </div>
+      </div>
+      <div class="info">
+        <span class="mono">01</span>
+        <div>
+          <h2>Arcade</h2>
+          <p>Playful toys and games. 3 demos</p>
+        </div>
+        <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      </div>
+    </a>
+
+    <a class="tile motion" href="motion-slider/">
+      <div class="art">
+        <video src="motion-slider/videos/02_stack-demo.mp4" poster="motion-slider/videos/02_stack-demo.jpg" muted loop playsinline preload="none" aria-hidden="true"></video>
+      </div>
+      <div class="info">
+        <span class="mono">02</span>
+        <div>
+          <h2>Motion Guidelines</h2>
+          <p>How much motion, and where. Light to expressive.</p>
+        </div>
+        <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      </div>
+    </a>
+    <a class="tile rock" href="rock/">
+      <div class="art">
+        <div class="arcade-scale">
+          <iframe src="rock/?preview" title="Ramp Rock preview" tabindex="-1" aria-hidden="true" loading="lazy"></iframe>
+        </div>
+      </div>
+      <div class="info">
+        <span class="mono">03</span>
+        <div>
+          <h2>Ramp Rock</h2>
+          <p>A concrete Ramp logo to chip away at.</p>
+        </div>
+        <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      </div>
+    </a>
+  </main>
+
+  <footer class="wrap">Stephen Ong · Motion design</footer>
 
   <script>
-    // The demos, in order. Each is its own page in its own folder, shown in an
-    // iframe, so every sketch keeps its own p5 instance and globals.
-    // bg: the demo's resting colour, shown while it loads.
-    const DEMOS = [
-      {
-        slug: 'bills',
-        title: 'Bills Bills Bills',
-        how: 'Hover the words. Slide 💸 to 🤑 for more coins.',
-        src: 'bills/',
-        bg: '#E4F222',
-      },
-      {
-        slug: 'coins',
-        aliases: ['springs'], // old link
-        title: 'Coin Grid',
-        how: 'Steer the Ramp logo through the coins. Click to shove them.',
-        src: 'springs/',
-        bg: '#F2F5F9',
-      },
-      {
-        slug: 'blaster',
-        aliases: ['confetti'], // old link
-        title: 'Receipt Blaster',
-        how: '30 seconds. Blast receipts before they go overdue. Watch out for fakes.',
-        src: 'blaster/',
-        bg: '#FFFFFF',
-      },
-      {
-        slug: 'rock',
-        title: 'Ramp Rock',
-        how: 'Click to chip away at it. 25 hits brings it down. Drag to turn it.',
-        src: 'rock/',
-        bg: '#ECECEA',
-      },
-    ];
+    const NS = 'http://www.w3.org/2000/svg';
+    const calm = matchMedia('(prefers-reduced-motion: reduce)');
+    const el = (name, attrs, parent) => {
+      const n = document.createElementNS(NS, name);
+      for (const k in attrs) n.setAttribute(k, attrs[k]);
+      parent && parent.appendChild(n);
+      return n;
+    };
+    // Seeded, so the dots fall the same way every visit.
+    let seed = 7;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 
-    const stage = document.getElementById('stage');
-    const tabs = document.getElementById('tabs');
-    const pad = (n) => String(n + 1).padStart(2, '0');
-    let current = -1;
-
-    document.getElementById('total').textContent = pad(DEMOS.length - 1);
-    DEMOS.forEach((d, i) => {
-      const li = document.createElement('li');
-      li.className = 'tab';
-      li.innerHTML = `<button class="btn" role="tab" aria-selected="false" aria-label="${d.title}">${pad(i)}</button><span class="label" aria-hidden="true">${d.title}</span>`;
-      li.querySelector('button').addEventListener('click', () => go(i));
-      tabs.appendChild(li);
-    });
-
-    function retrigger(el, text) {
-      el.textContent = text;
-      el.classList.remove('rise');
-      void el.offsetWidth;
-      el.classList.add('rise');
-    }
-
-    function go(i, dir) {
-      i = (i + DEMOS.length) % DEMOS.length;
-      if (i === current) {
-        return;
+    // ---------- the solar system: nested tilted ellipses, planets on a few ----------
+    const orbits = document.getElementById('orbits');
+    function drawOrbits() {
+      orbits.replaceChildren();
+      const { width: w, height: h } = orbits.getBoundingClientRect();
+      orbits.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      const cx = w * 0.42, cy = h * 0.62;
+      const g = el('g', { transform: `rotate(-32 ${cx} ${cy})` }, orbits);
+      const rings = 16;
+      for (let i = 0; i < rings; i++) {
+        const t = i / (rings - 1);
+        const rx = 18 + t * w * 0.95, ry = 8 + t * h * 0.62;
+        const ex = cx + t * w * 0.08; // rings drift off-centre, as in the collage
+        el('ellipse', { cx: ex, cy, rx, ry, fill: 'none', stroke: '#fff', 'stroke-width': 1.2, opacity: 0.9 }, g);
+        if (i % 4 === 1) {
+          const a = rand() * Math.PI * 2; // a still planet on every fourth ring
+          el('circle', { cx: ex + Math.cos(a) * rx, cy: cy + Math.sin(a) * ry, r: 4, fill: '#F9F8F5' }, g);
+        }
       }
-      const back = dir === undefined ? i < current : dir < 0;
-      const d = DEMOS[i];
-      const first = current === -1;
-      current = i;
-
-      // Slide the new demo in over the old one, then drop the old one so only
-      // one sketch is ever running.
-      stage.classList.toggle('back', back);
-      const old = stage.querySelector('iframe:not(.leave)');
-      const frame = document.createElement('iframe');
-      frame.src = d.src;
-      frame.title = d.title;
-      frame.style.setProperty('--bg', d.bg);
-      frame.setAttribute('allow', 'fullscreen');
-      frame.addEventListener('load', () => {
-        // Same origin: keep the arrow keys working after a click into the demo.
-        try {
-          frame.contentWindow.addEventListener('keydown', onKey);
-        } catch (e) {}
+      // Mono labels and a few dark rings, as in the brand collage.
+      ['01', '02', '03'].forEach((s, i) => {
+        el('text', { x: w * (0.3 + i * 0.16), y: h * 0.42, class: 'svg-mono' }, orbits).textContent = s;
       });
-      if (!first) {
-        frame.className = 'enter';
-      }
-      stage.appendChild(frame);
-      if (old) {
-        old.className = 'leave';
-        setTimeout(() => old.remove(), 900);
-      }
-
-      retrigger(document.getElementById('title'), d.title);
-      retrigger(document.getElementById('how'), d.how);
-      document.getElementById('num').textContent = pad(i);
-      document.getElementById('open').href = d.src;
-      tabs.querySelectorAll('[role="tab"]').forEach((b, n) => b.setAttribute('aria-selected', n === i));
-      tabs.children[i].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: first ? 'auto' : 'smooth' });
-      history.replaceState(null, '', `#${d.slug}`);
-    }
-
-    // A demo by its #slug, or by an old slug it used to have.
-    function findDemo(hash) {
-      const slug = hash.replace(/^#/, '');
-      return DEMOS.findIndex((d) => d.slug === slug || (d.aliases || []).includes(slug));
-    }
-
-    function onKey(e) {
-      if (e.target.closest && e.target.closest('input, textarea')) {
-        return;
-      }
-      if (e.key === 'ArrowRight') {
-        go(current + 1, 1);
-      } else if (e.key === 'ArrowLeft') {
-        go(current - 1, -1);
-      } else if (/^[1-9]$/.test(e.key) && DEMOS[e.key - 1]) {
-        go(e.key - 1);
-      } else if (e.key === 'f') {
-        toggleFull();
+      for (let i = 0; i < 12; i++) {
+        el('circle', { cx: w * (0.55 + rand() * 0.42), cy: h * (0.3 + rand() * 0.65), r: 2 + rand() * 3, fill: 'none', stroke: '#1A1919', 'stroke-width': 1 }, orbits);
       }
     }
 
-    function toggleFull() {
-      if (document.fullscreenElement) {
-        document.exitFullscreen();
-      } else {
-        stage.requestFullscreen && stage.requestFullscreen();
+    // ---------- scattered dots and rings on the light strip ----------
+    const dust = document.getElementById('dust');
+    function drawDust() {
+      dust.replaceChildren();
+      const { width: w, height: h } = dust.getBoundingClientRect();
+      dust.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      const n = Math.round(w / 22);
+      for (let i = 0; i < n; i++) {
+        const x = w * Math.pow(rand(), 0.6), y = rand() * h, r = 1.5 + rand() * 2.5;
+        rand() < 0.5
+          ? el('circle', { cx: x, cy: y, r, fill: '#54524D' }, dust)
+          : el('circle', { cx: x, cy: y, r, fill: 'none', stroke: '#1A1919', 'stroke-width': 1 }, dust);
       }
     }
 
-    document.getElementById('prev').addEventListener('click', () => go(current - 1, -1));
-    document.getElementById('next').addEventListener('click', () => go(current + 1, 1));
-    document.getElementById('full').addEventListener('click', toggleFull);
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('hashchange', () => {
-      const i = findDemo(location.hash);
-      if (i >= 0) {
-        go(i);
-      }
+    function draw() { seed = 7; drawOrbits(); drawDust(); }
+    draw();
+    new ResizeObserver(draw).observe(document.querySelector('.collage'));
+
+    // ---------- tiles ----------
+    // Fit the live previews (drawn at 1280 x 800) to its tile.
+    document.querySelectorAll('.arcade .art, .rock .art').forEach((art) => {
+      const frame = art.querySelector('iframe');
+      new ResizeObserver(([e]) => frame.style.setProperty('--s', e.contentRect.width / 1280)).observe(art);
     });
 
-    const start = findDemo(location.hash);
-    go(Math.max(start, 0));
+    // Play the motion reel while hovered or focused.
+    const tile = document.querySelector('.tile.motion');
+    const video = tile.querySelector('video');
+    const play = () => { if (!calm.matches) video.play().catch(() => {}); };
+    const stop = () => video.pause();
+    tile.addEventListener('pointerenter', play);
+    tile.addEventListener('pointerleave', stop);
+    tile.addEventListener('focus', play);
+    tile.addEventListener('blur', stop);
   </script>
 </body>
 </html>

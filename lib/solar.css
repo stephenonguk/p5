@@ -1,0 +1,73 @@
+/* Ramp Brand Library: the "Solar system" look, shared by the front page and
+   the back button on every internal page. Link it with a path relative to the
+   page (lib/solar.css or ../lib/solar.css); the font path is relative to here. */
+@font-face {
+  font-family: "Lausanne";
+  src: local("TWK Lausanne"), local("TWKLausanne-400"), url("../motion-slider/lausanne-400.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root {
+  /* Primary palette */
+  --solar: #E4F222;
+  --solar-light: #F5FF78;
+  --white: #FFFFFF;
+  --surface-gray: #F9F8F5;
+  --surface-black: #1A1919;
+  --black: #0C0A08;
+  --gray-1: #F3F0EA;
+  --gray-2: #D7D4CE;
+  --gray-3: #BBB8B3;
+  --gray-4: #A09E98;
+  --gray-5: #86837E;
+  --gray-6: #6D6A65;
+  --gray-7: #54524D;
+  --gray-8: #3D3B37;
+  /* Typography palette */
+  --hushed: rgba(12, 10, 8, 0.5);
+  --hushed-reverse: rgba(255, 255, 255, 0.5);
+
+  --sans: "Lausanne", "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --pad: clamp(20px, 4vw, 48px);
+  --out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
+
+/* Small mono numerals, as in the collage (01 02 03). */
+.mono, .svg-mono {
+  font-family: var(--mono); font-size: 11px; letter-spacing: 0.04em;
+  color: var(--hushed);
+}
+.svg-mono { fill: rgba(12, 10, 8, 0.6); }
+
+/* Film grain over everything, never in the way. */
+.grain {
+  position: fixed; inset: 0; z-index: 100; pointer-events: none;
+  opacity: 0.07; mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* The back button on internal pages: a Surface Black block, Lausanne type,
+   a plain arrow. */
+.solar-back {
+  flex: none;
+  display: inline-flex; align-items: center; gap: 10px;
+  height: 52px; padding: 0 22px 0 16px;
+  background: var(--surface-black); color: var(--white);
+  font: 400 18px/1 var(--sans); letter-spacing: -0.18px;
+  text-decoration: none; -webkit-font-smoothing: antialiased;
+}
+.solar-back svg { width: 22px; height: 22px; display: block; }
+.solar-back .arrow { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.solar-back:hover { background: var(--black); }
+.solar-back:focus-visible { outline: 2px solid var(--black); outline-offset: 3px; }
+@media (max-width: 720px) {
+  .solar-back { height: 44px; padding: 0 16px 0 12px; font-size: 16px; gap: 8px; }
+  .solar-back svg { width: 20px; height: 20px; }
+}

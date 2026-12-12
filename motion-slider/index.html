@@ -6,6 +6,7 @@
   <meta name="robots" content="noindex">
   <title>Motion scale</title>
   <link rel="icon" href="glyph.svg">
+  <link rel="stylesheet" href="../lib/solar.css">
   <link rel="preload" href="lausanne-400.woff2" as="font" type="font/woff2" crossorigin>
   <style>
     /* Ramp brand, as on ramp.com: Lausanne 400 on white, near-black type,
@@ -41,6 +42,12 @@
       min-height: 100%;
     }
 
+    /* The way home: the Solar back button (../lib/solar.css), top left. */
+    .back { position: absolute; top: 24px; left: 24px; z-index: 2; }
+    @media (max-width: 720px) {
+      .back { position: static; margin: 16px 16px 0; justify-self: start; }
+      body { grid-template-rows: auto auto 1fr auto; }
+    }
     header { padding: calc(var(--pad) + 16px) var(--pad) 0; text-align: center; }
     h1 {
       margin: 0;
@@ -202,6 +209,10 @@
   </style>
 </head>
 <body>
+  <a class="back solar-back" href="../" title="Back to the Playground">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path class="arrow" d="M19 12H5M11 6l-6 6 6 6"/></svg>
+    <span>Back</span>
+  </a>
   <header>
     <h1>Motion scale</h1>
     <p class="sub">Drag to see light to expressive motion treatments.</p>
