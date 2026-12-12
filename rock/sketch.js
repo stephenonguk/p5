@@ -2,7 +2,7 @@
 // baked to a GLB (colour + normal maps), pre-broken into 46 chunks
 // (fracture_glb.py) and shown with three.js. Rapier does the physics.
 // Drag to turn it round, scroll or pinch to zoom, click or tap to chip at it:
-// about 25 hits brings it down, and one more tap rebuilds it.
+// about 15 hits brings it down, and one more tap rebuilds it.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -145,10 +145,10 @@ controls.maxDistance = 45;
 
 // ---------------------------------------------------------------- breaking
 
-const HITS_TO_BREAK = 25;   // the 25th hit brings the whole thing down
+const HITS_TO_BREAK = 15;   // the 15th hit brings the whole thing down
 const GRAVITY = 22;         // a bit more than real, so it falls with weight
-const BREAK_AT = [1.5, 2.3];  // damage a chunk takes before it drops out
-const BASE_BREAK = 3.2;     // chunks on the floor are tougher
+const BREAK_AT = [0.9, 1.4];  // damage a chunk takes before it drops out (sized for 15 hits)
+const BASE_BREAK = 1.9;     // chunks on the floor are tougher
 const SPLASH = 1.7;         // a hit also hurts chunks this close (units)
 const NUDGE = 0.035;        // how far a hit knocks a chunk back: opens the cracks
 const MAX_SHARDS = 120;

@@ -22,9 +22,8 @@
   </script>
   <link rel="stylesheet" href="lib/solar.css">
   <style>
-    /* Ramp Brand Library, "Solar system" collage: hard-edged blocks of warm
-       grey and Surface Black, white orbit lines, scattered dots, film grain,
-       small mono numerals. Solar yellow is kept for accents. */
+    /* Ramp Brand Library, "Solar": warm greys, Surface Black, Lausanne,
+       hard-edged blocks, film grain, small mono numerals. */
     * { box-sizing: border-box; }
     html, body { margin: 0; }
     body {
@@ -52,24 +51,9 @@
     .face img { width: 86%; height: auto; display: block; translate: 0 6%; }
     .me small { display: block; color: var(--hushed); font-size: 13px; line-height: 16px; }
 
-    /* ---------- collage hero ---------- */
-    .collage {
-      display: grid;
-      grid-template-columns: 5fr 7fr;
-      grid-template-rows: minmax(220px, 32vh) 72px;
-      margin-bottom: 16px;
-    }
-    .block { position: relative; overflow: hidden; }
-    .ink {
-      background: var(--surface-black); color: var(--white);
-      display: flex; flex-direction: column; justify-content: space-between; gap: 24px;
-      padding: 24px;
-    }
-    .ink p { margin: 0; max-width: 16em; font-size: clamp(22px, 2.4vw, 32px); line-height: 1.1; letter-spacing: -0.02em; }
-    .ink .mono { color: var(--hushed-reverse); }
-    .orbits { background: var(--gray-3); grid-row: 1 / span 2; grid-column: 2; }
-    .dust { background: var(--gray-1); }
-    .orbits svg, .dust svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    /* ---------- intro: one line of description ---------- */
+    .intro { padding: 8px 0 24px; }
+    .intro p { margin: 0; color: var(--hushed); font-size: 20px; line-height: 26px; letter-spacing: -0.2px; }
 
     /* ---------- tiles ---------- */
     main {
@@ -84,10 +68,8 @@
     .tile { display: flex; flex-direction: column; background: var(--gray-1); outline-offset: 4px; }
     .tile:focus-visible { outline: 2px solid var(--black); }
     .art { position: relative; aspect-ratio: 16 / 10; overflow: hidden; isolation: isolate; }
-    .info { display: grid; grid-template-columns: auto 1fr auto; align-items: end; gap: 4px 14px; padding: 14px 16px 16px; }
-    .info .mono { align-self: start; padding-top: 6px; }
+    .info { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px 14px; padding: 14px 16px 16px; }
     .info h2 { margin: 0; font-weight: 400; font-size: 20px; line-height: 24px; letter-spacing: -0.01em; }
-    .info p { margin: 4px 0 0; color: var(--hushed); font-size: 14px; line-height: 18px; letter-spacing: -0.1px; }
     .go {
       width: 32px; height: 32px; display: grid; place-items: center;
       background: var(--surface-black); color: var(--white);
@@ -114,13 +96,9 @@
 
     @media (max-width: 900px) {
       main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .collage { grid-template-columns: 1fr 1fr; }
     }
     @media (max-width: 560px) {
       main { grid-template-columns: minmax(0, 1fr); }
-      .collage { grid-template-columns: 1fr; grid-template-rows: auto 180px 48px; }
-      .orbits { grid-row: 2; grid-column: 1; }
-      .ink { min-height: 180px; }
     }
   </style>
 </head>
@@ -138,13 +116,8 @@
   <h1 class="sr-only">Stephen's Playground</h1>
 
   <section class="wrap" aria-label="Introduction">
-    <div class="collage">
-      <div class="block ink">
-        <span class="mono">00 / Playground</span>
-        <p>Experiments in motion and interaction.</p>
-      </div>
-      <div class="block orbits" aria-hidden="true"><svg id="orbits"></svg></div>
-      <div class="block dust" aria-hidden="true"><svg id="dust"></svg></div>
+    <div class="intro">
+      <p>Experiments in motion and interaction.</p>
     </div>
   </section>
 
@@ -159,7 +132,6 @@
         <span class="mono">01</span>
         <div>
           <h2>Arcade</h2>
-          <p>Playful toys and games. 3 demos</p>
         </div>
         <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
       </div>
@@ -173,7 +145,6 @@
         <span class="mono">02</span>
         <div>
           <h2>Motion Guidelines</h2>
-          <p>How much motion, and where. Light to expressive.</p>
         </div>
         <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
       </div>
@@ -188,7 +159,6 @@
         <span class="mono">03</span>
         <div>
           <h2>Ramp Rock</h2>
-          <p>A concrete Ramp logo to chip away at.</p>
         </div>
         <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
       </div>
@@ -198,64 +168,7 @@
   <footer class="wrap">Stephen Ong · Motion design</footer>
 
   <script>
-    const NS = 'http://www.w3.org/2000/svg';
     const calm = matchMedia('(prefers-reduced-motion: reduce)');
-    const el = (name, attrs, parent) => {
-      const n = document.createElementNS(NS, name);
-      for (const k in attrs) n.setAttribute(k, attrs[k]);
-      parent && parent.appendChild(n);
-      return n;
-    };
-    // Seeded, so the dots fall the same way every visit.
-    let seed = 7;
-    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-
-    // ---------- the solar system: nested tilted ellipses, planets on a few ----------
-    const orbits = document.getElementById('orbits');
-    function drawOrbits() {
-      orbits.replaceChildren();
-      const { width: w, height: h } = orbits.getBoundingClientRect();
-      orbits.setAttribute('viewBox', `0 0 ${w} ${h}`);
-      const cx = w * 0.42, cy = h * 0.62;
-      const g = el('g', { transform: `rotate(-32 ${cx} ${cy})` }, orbits);
-      const rings = 16;
-      for (let i = 0; i < rings; i++) {
-        const t = i / (rings - 1);
-        const rx = 18 + t * w * 0.95, ry = 8 + t * h * 0.62;
-        const ex = cx + t * w * 0.08; // rings drift off-centre, as in the collage
-        el('ellipse', { cx: ex, cy, rx, ry, fill: 'none', stroke: '#fff', 'stroke-width': 1.2, opacity: 0.9 }, g);
-        if (i % 4 === 1) {
-          const a = rand() * Math.PI * 2; // a still planet on every fourth ring
-          el('circle', { cx: ex + Math.cos(a) * rx, cy: cy + Math.sin(a) * ry, r: 4, fill: '#F9F8F5' }, g);
-        }
-      }
-      // Mono labels and a few dark rings, as in the brand collage.
-      ['01', '02', '03'].forEach((s, i) => {
-        el('text', { x: w * (0.3 + i * 0.16), y: h * 0.42, class: 'svg-mono' }, orbits).textContent = s;
-      });
-      for (let i = 0; i < 12; i++) {
-        el('circle', { cx: w * (0.55 + rand() * 0.42), cy: h * (0.3 + rand() * 0.65), r: 2 + rand() * 3, fill: 'none', stroke: '#1A1919', 'stroke-width': 1 }, orbits);
-      }
-    }
-
-    // ---------- scattered dots and rings on the light strip ----------
-    const dust = document.getElementById('dust');
-    function drawDust() {
-      dust.replaceChildren();
-      const { width: w, height: h } = dust.getBoundingClientRect();
-      dust.setAttribute('viewBox', `0 0 ${w} ${h}`);
-      const n = Math.round(w / 22);
-      for (let i = 0; i < n; i++) {
-        const x = w * Math.pow(rand(), 0.6), y = rand() * h, r = 1.5 + rand() * 2.5;
-        rand() < 0.5
-          ? el('circle', { cx: x, cy: y, r, fill: '#54524D' }, dust)
-          : el('circle', { cx: x, cy: y, r, fill: 'none', stroke: '#1A1919', 'stroke-width': 1 }, dust);
-      }
-    }
-
-    function draw() { seed = 7; drawOrbits(); drawDust(); }
-    draw();
-    new ResizeObserver(draw).observe(document.querySelector('.collage'));
 
     // ---------- tiles ----------
     // Fit the live previews (drawn at 1280 x 800) to its tile.
